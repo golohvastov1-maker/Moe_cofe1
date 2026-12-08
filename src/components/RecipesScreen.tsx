@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
-import type { Category, CategoryInfo, IngredientRow, MarkupMode, Product, Recipe, ServingStyle } from "../types";
-import { SERVING_LABEL, amountUnitLabel, catStyle, compareProductCategories, isWeighed } from "../types";
+import type { Category, CategoryInfo, EventMenu, IngredientRow, MarkupMode, Product, Recipe, ServingStyle } from "../types";
+import { MENU_ORDER, SERVING_LABEL, amountUnitLabel, catStyle, compareProductCategories, isWeighed, orderedRecipeCategories, recipeCalculationUnit, recipePriceUnitLabel } from "../types";
 import { useStore } from "../store";
-import { amountLabel, downloadText, fmtMoney, fmtNum, ingredientCost, parseNum, pieceAmountLabel, recipeCost, recipeFinalPerPortion, recipePerPortion, recipeTotalWeight, roundedPieceAmountLabel, round2, uid } from "../utils";
+import { amountLabel, downloadText, fmtMoney, fmtNum, ingredientCost, parseNum, pieceAmountLabel, recipeCalculationCountLabel, recipeCost, recipeFinalPerPortion, recipePerPortion, recipeTotalWeight, roundedPieceAmountLabel, round2, uid } from "../utils";
 import { AmountEditor, DangerConfirm, EmptyState, Field, Modal, Segmented, ServingBadge, Stepper, inputCls, selectCls, textareaCls, useToast } from "./UI";
-import { IcDownload, IcHat, IcPlate, IcPlus, IcPrinter, IcSearch, IcTable, IcX } from "./Icons";
+import { IcDownload, IcDoc, IcHat, IcPencil, IcPlate, IcPlus, IcPrinter, IcSearch, IcTable, IcX } from "./Icons";
 import { CategoriesManager } from "./Screens";
 import { RecipesPricePreview } from "./PrintDocs";
 
@@ -21,13 +21,16 @@ export function RecipesScreen() {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Category | "все">("все");
   const [priceOpen, setPriceOpen] = useState(false);
+  const [priceMenuId, setPriceMenuId] = useState<string | null>(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [eventMenusOpen, setEventMenusOpen] = useState(false);
+  const [previewMenuId, setPreviewMenuId] = useState<string | null>(null);
   const [techCardPreview, setTechCardPreview] = useState<Recipe | null>(null);
   const filtered = useMemo(() => state.recipes.filter((r) => { const okQ = !q || r.name.toLowerCase().includes(q.trim().toLowerCase()); const okC = cat === "все" || r.category === cat; return okQ && okC; }), [state.recipes, q, cat]);
   const exportCsv = () => {
     const esc = (s: string) => (s.includes(";") ? `"${s}"` : s);
-    const lines = ["Название;Категория;Способ подачи;Выход (г);Рассчитано на чел-к в эталоне;Себестоимость порции;Наценка;Цена с чел-ка;Блюдо (цена);Состав",
-      ...state.recipes.map((r) => { const pp = recipePerPortion(r, state.products); const price = recipeFinalPerPortion(r, state.products); const markup = r.markupMode === "fixed" ? `фикс. ${String(round2(r.markupValue)).replace(".", ",")} руб.` : `${r.markupValue}%`; return [esc(r.name), r.category, SERVING_LABEL[r.serving], String(r.servingWeight), String(r.portions), String(round2(pp)).replace(".", ","), markup, String(round2(price)).replace(".", ","), String(round2(price * r.portions)).replace(".", ","), esc(compositionStr(r, state.products))].join(";"); })];
+    const lines = ["Название;Категория;Способ подачи;Расчет по;Выход (г);Рассчитано на;Себестоимость единицы;Наценка;Цена за единицу;Блюдо (цена);Состав",
+      ...state.recipes.map((r) => { const pp = recipePerPortion(r, state.products); const price = recipeFinalPerPortion(r, state.products); const markup = r.markupMode === "fixed" ? `фикс. ${String(round2(r.markupValue)).replace(".", ",")} руб.` : `${r.markupValue}%`; return [esc(r.name), r.category, SERVING_LABEL[r.serving], recipeCalculationUnit(r), String(r.servingWeight), recipeCalculationCountLabel(r, r.portions), String(round2(pp)).replace(".", ","), markup, String(round2(price)).replace(".", ","), String(round2(price * r.portions)).replace(".", ","), esc(compositionStr(r, state.products))].join(";"); })];
     downloadText("recipes-price-list.csv", lines.join("\r\n"));
     toast("Список блюд с ценами и составом выгружен в CSV");
   };
@@ -37,8 +40,9 @@ export function RecipesScreen() {
         <div><h1 className="font-display text-[26px] leading-none text-cream">Рецепты</h1><p className="mt-2 text-[13px] text-sage">Кулинарный справочник · себестоимость по складу, цена — с наценкой блюда</p></div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setCategoriesOpen(true)} className="tap flex items-center gap-2 rounded-[12px] border border-line bg-pine-800/80 px-3.5 py-2.5 text-[12px] font-semibold text-sage hover:border-mint/50 hover:text-mint hover:bg-pine-800">Категории блюд</button>
+          <button onClick={() => setEventMenusOpen(true)} className="tap flex items-center gap-2 rounded-[12px] border border-line bg-pine-800/80 px-3.5 py-2.5 text-[12px] font-semibold text-sage hover:border-mint/50 hover:text-mint hover:bg-pine-800">Меню под мероприятия</button>
           <button onClick={exportCsv} disabled={state.recipes.length === 0} className="tap flex items-center gap-2 rounded-[12px] border border-line bg-pine-800/80 px-3.5 py-2.5 text-[12px] font-semibold text-sage hover:border-mint/50 hover:text-mint hover:bg-pine-800 disabled:opacity-40"><IcDownload size={15} /> Выгрузить CSV</button>
-          <button onClick={() => setPriceOpen(true)} disabled={state.recipes.length === 0} className="tap flex items-center gap-2 rounded-[12px] border border-line bg-pine-800/80 px-3.5 py-2.5 text-[12px] font-semibold text-sage hover:border-mint/50 hover:text-mint hover:bg-pine-800 disabled:opacity-40"><IcPrinter size={15} /> Прайс-лист</button>
+          <button onClick={() => { setPriceMenuId(null); setPriceOpen(true); }} disabled={state.recipes.length === 0} className="tap flex items-center gap-2 rounded-[12px] border border-line bg-pine-800/80 px-3.5 py-2.5 text-[12px] font-semibold text-sage hover:border-mint/50 hover:text-mint hover:bg-pine-800 disabled:opacity-40"><IcPrinter size={15} /> Прайс-лист</button>
           <button onClick={() => { setEditing(null); setOpen(true); }} className="tap flex items-center gap-2 rounded-[12px] bg-gradient-to-br from-saffron to-amber-500 px-4 py-2.5 font-display text-[12px] font-bold text-pine-950 shadow-lg shadow-saffron/20 hover:scale-105"><IcPlus size={16} /> Рецепт</button>
         </div>
       </header>
@@ -66,12 +70,13 @@ export function RecipesScreen() {
                           <p className="truncate text-[13.5px] font-semibold text-cream">{r.name}</p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <ServingBadge serving={r.serving} />
+                            {r.calculateByTable && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">расчёт по столам</span>}
                             {r.hideFromPriceList && <span className="shrink-0 rounded-full border border-coral/30 bg-coral/10 px-2 py-0.5 text-[9px] font-bold uppercase text-coral">скрыто из прайса</span>}
                           </div>
                         </div>
                         <div className="shrink-0 text-right">
                           <p className="font-display text-[15px] font-bold leading-tight text-saffron">{fmtMoney(recipeFinalPerPortion(r, state.products))}</p>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-sage">цена с чел-ка</p>
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-sage">цена {recipePriceUnitLabel(r)}</p>
                         </div>
                         <div className="ml-auto flex shrink-0 items-center gap-1 opacity-90 sm:ml-0 sm:opacity-60 sm:group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
                           <button onClick={() => setTechCardPreview(r)} aria-label="Печать тех.карты" className="tap grid h-8 w-8 place-items-center rounded-[10px] border border-line text-sage hover:border-mint/50 hover:text-mint" title="Печать тех.карты"><IcPrinter size={14} /></button>
@@ -87,10 +92,197 @@ export function RecipesScreen() {
         </div>
       )}
       <RecipeSheet open={open} onClose={() => setOpen(false)} editing={editing} onPreviewTechCard={setTechCardPreview} />
-      <RecipesPricePreview open={priceOpen} onClose={() => setPriceOpen(false)} />
+      <EventMenusManager
+        open={eventMenusOpen}
+        onClose={() => setEventMenusOpen(false)}
+        onPrint={(menuId) => { setPriceMenuId(menuId); setEventMenusOpen(false); setPriceOpen(true); }}
+        onPreview={setPreviewMenuId}
+      />
+      <EventMenuPreview menu={state.eventMenus.find((item) => item.id === previewMenuId) ?? null} onClose={() => setPreviewMenuId(null)} onPrint={(menuId) => { setPreviewMenuId(null); setPriceMenuId(menuId); setPriceOpen(true); }} />
+      <RecipesPricePreview open={priceOpen} eventMenuId={priceMenuId} onClose={() => setPriceOpen(false)} />
       <CategoriesManager open={categoriesOpen} onClose={() => setCategoriesOpen(false)} />
       {techCardPreview && <TechCardPreview recipe={techCardPreview} onClose={() => setTechCardPreview(null)} />}
     </section>
+  );
+}
+
+function EventMenusManager({ open, onClose, onPrint, onPreview }: { open: boolean; onClose: () => void; onPrint: (menuId: string) => void; onPreview: (menuId: string) => void }) {
+  const { state, saveEventMenu, deleteEventMenu } = useStore();
+  const toast = useToast();
+  const [editingMenu, setEditingMenu] = useState<EventMenu | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [recipeIds, setRecipeIds] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<Category | "все">("все");
+  const recipes = state.recipes
+    .filter((recipe) => category === "все" || recipe.category === category)
+    .filter((recipe) => recipe.name.toLocaleLowerCase("ru").includes(query.trim().toLocaleLowerCase("ru")))
+    .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+
+  const startCreate = () => {
+    setEditingMenu(null);
+    setName("");
+    setRecipeIds([]);
+    setQuery("");
+    setCategory("все");
+    setEditorOpen(true);
+  };
+  const startEdit = (menu: EventMenu) => {
+    setEditingMenu(menu);
+    setName(menu.name);
+    setRecipeIds([...menu.recipeIds]);
+    setQuery("");
+    setCategory("все");
+    setEditorOpen(true);
+  };
+  const toggleRecipe = (recipeId: string) => {
+    setRecipeIds((current) => current.includes(recipeId) ? current.filter((id) => id !== recipeId) : [...current, recipeId]);
+  };
+  const save = () => {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      toast("Укажите вид мероприятия", "del");
+      return;
+    }
+    const saved = saveEventMenu({ id: editingMenu?.id ?? uid(), name: trimmedName, recipeIds });
+    if (!saved) {
+      toast("Меню с таким названием уже существует", "del");
+      return;
+    }
+    toast(editingMenu ? "Меню обновлено" : "Меню создано");
+    setEditorOpen(false);
+  };
+
+  return (
+    <>
+      <Modal
+        open={open && !editorOpen}
+        onClose={onClose}
+        title="Меню под мероприятия"
+        subtitle="Создавайте отдельные меню видов мероприятий из существующих рецептов."
+        maxW="max-w-[760px]"
+        footer={<div className="flex justify-end"><button onClick={startCreate} className="tap flex items-center gap-2 rounded-[12px] bg-saffron px-4 py-2.5 font-display text-[12px] font-bold text-pine-950"><IcPlus size={15} /> Добавить меню</button></div>}
+      >
+        {state.eventMenus.length === 0 ? (
+          <div className="py-8 text-center">
+            <p className="text-[13px] text-sage">Пока нет меню для мероприятий.</p>
+            <button onClick={startCreate} className="tap mt-4 rounded-[12px] bg-saffron px-4 py-2.5 font-display text-[12px] font-bold text-pine-950"><IcPlus size={15} className="mr-1 inline" />Создать первое меню</button>
+          </div>
+        ) : (
+          <div className="space-y-2 pb-2">
+            {state.eventMenus.map((menu) => {
+              const printableCount = menu.recipeIds.filter((id) => state.recipes.some((recipe) => recipe.id === id && !recipe.hideFromPriceList)).length;
+              return (
+                <div key={menu.id} className="flex flex-wrap items-center gap-2 rounded-[13px] border border-line bg-pine-800 px-3.5 py-3">
+                  <div className="min-w-0 grow basis-[180px]">
+                    <p className="truncate text-[13px] font-semibold text-cream">{menu.name}</p>
+                    <p className="mt-0.5 text-[10.5px] text-sage">{printableCount} блюд в прайс-листе</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button onClick={() => onPrint(menu.id)} disabled={printableCount === 0} className="tap flex items-center gap-1.5 rounded-[9px] bg-saffron px-2.5 py-2 text-[11px] font-semibold text-pine-950 disabled:opacity-40"><IcPrinter size={14} />Распечатать</button>
+                    <button onClick={() => onPreview(menu.id)} className="tap flex items-center gap-1.5 rounded-[9px] border border-line px-2.5 py-2 text-[11px] font-semibold text-sage hover:text-cream"><IcDoc size={14} />Просмотреть</button>
+                    <button onClick={() => startEdit(menu)} className="tap flex items-center gap-1.5 rounded-[9px] border border-line px-2.5 py-2 text-[11px] font-semibold text-sage hover:text-mint"><IcPencil size={14} />Редактировать</button>
+                    <DangerConfirm hint="удалить?" onConfirm={() => { deleteEventMenu(menu.id); toast(`Меню «${menu.name}» удалено`, "del"); }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={open && editorOpen}
+        onClose={() => setEditorOpen(false)}
+        title={editingMenu ? "Редактирование меню" : "Новое меню"}
+        subtitle="Укажите вид мероприятия и отметьте блюда из справочника."
+        maxW="max-w-[760px]"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-sage">Выбрано блюд: {recipeIds.length}</span>
+            <div className="flex gap-2">
+              <button onClick={() => setEditorOpen(false)} className="tap rounded-[12px] border border-line px-4 py-2.5 font-display text-[12px] font-bold text-sage">Отмена</button>
+              <button onClick={save} disabled={!name.trim()} className="tap rounded-[12px] bg-saffron px-4 py-2.5 font-display text-[12px] font-bold text-pine-950 disabled:opacity-40">Сохранить</button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4 pb-2">
+          <Field label="Вид мероприятия"><input value={name} onChange={(event) => setName(event.target.value)} placeholder="Например, Свадьба или Корпоратив" className={inputCls} autoFocus /></Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти блюдо…" className={inputCls + " min-w-[180px] grow"} />
+            <select value={category} onChange={(event) => setCategory(event.target.value)} className={selectCls + " sm:max-w-[220px]"}>
+              <option value="все">Все категории</option>
+              {state.categories.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
+            </select>
+          </div>
+          <div className="max-h-[48dvh] space-y-1 overflow-y-auto rounded-[14px] border border-line bg-pine-850 p-2">
+            {recipes.map((recipe) => {
+              const checked = recipeIds.includes(recipe.id);
+              return (
+                <label key={recipe.id} className={`flex cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2.5 ${checked ? "bg-saffron/10" : "hover:bg-pine-800"}`}>
+                  <input type="checkbox" checked={checked} disabled={recipe.hideFromPriceList && !checked} onChange={() => toggleRecipe(recipe.id)} className="h-4 w-4 shrink-0 rounded accent-saffron disabled:opacity-40" />
+                  <span className="min-w-0 grow">
+                    <span className="block truncate text-[12.5px] font-semibold text-cream">{recipe.name}</span>
+                    <span className="text-[10.5px] text-sage">{recipe.category} · {fmtMoney(recipeFinalPerPortion(recipe, state.products))} {recipePriceUnitLabel(recipe)}{recipe.hideFromPriceList ? " · скрыто из прайса" : ""}</span>
+                  </span>
+                  {recipe.calculateByTable && <span className="shrink-0 rounded-full border border-saffron/30 px-2 py-0.5 text-[9px] font-bold text-saffron">за стол</span>}
+                </label>
+              );
+            })}
+            {recipes.length === 0 && <p className="py-8 text-center text-[12px] text-sage">Подходящих рецептов нет.</p>}
+          </div>
+          <p className="text-[10.5px] leading-relaxed text-sage">Изменения рецептов автоматически отразятся в прайс-листе. Скрытые рецепты нельзя добавить, ранее выбранные можно снять.</p>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+function EventMenuPreview({ menu, onClose, onPrint }: { menu: EventMenu | null; onClose: () => void; onPrint: (menuId: string) => void }) {
+  const { state } = useStore();
+  if (!menu) return null;
+  const menuRecipes = state.recipes.filter((recipe) => menu.recipeIds.includes(recipe.id) && !recipe.hideFromPriceList);
+  const categories = orderedRecipeCategories(state.categories, menuRecipes.map((recipe) => recipe.category), MENU_ORDER);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Просмотр · ${menu.name}`}
+      subtitle={`${menuRecipes.length} блюд · цены из текущего справочника`}
+      maxW="max-w-[760px]"
+      footer={<div className="flex justify-end"><button onClick={() => onPrint(menu.id)} disabled={menuRecipes.length === 0} className="tap flex items-center gap-2 rounded-[12px] bg-saffron px-4 py-2.5 font-display text-[12px] font-bold text-pine-950 disabled:opacity-40"><IcPrinter size={15} />Распечатать</button></div>}
+    >
+      {menuRecipes.length === 0 ? (
+        <p className="py-8 text-center text-[12px] text-sage">В этом меню пока нет доступных блюд.</p>
+      ) : (
+        <div className="space-y-5 pb-2">
+          {categories.map((categoryName) => {
+            const items = menuRecipes.filter((recipe) => recipe.category === categoryName).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+            return (
+              <section key={categoryName}>
+                <h3 className="mb-2 border-b border-line pb-1 text-[11px] font-bold uppercase tracking-wide text-mint">{categoryName}</h3>
+                <div className="space-y-2">
+                  {items.map((recipe) => (
+                    <div key={recipe.id} className="flex items-start gap-3 rounded-[11px] border border-line bg-pine-800 px-3 py-2.5">
+                      <div className="min-w-0 grow">
+                        <p className="text-[12.5px] font-semibold text-cream">{recipe.name}</p>
+                        {recipe.description && <p className="mt-0.5 text-[10.5px] text-sage">{recipe.description}</p>}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-display text-[13px] font-bold text-saffron">{fmtMoney(recipeFinalPerPortion(recipe, state.products))}</p>
+                        <p className="text-[9.5px] text-sage">{recipePriceUnitLabel(recipe)}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -104,6 +296,7 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
   const [description, setDescription] = useState("");
   const [techNote, setTechNote] = useState("");
   const [serving, setServing] = useState<ServingStyle>("per-person");
+  const [calculateByTable, setCalculateByTable] = useState(false);
   const [portions, setPortions] = useState(8);
   const [servingWeight, setServingWeight] = useState("250");
   const [markupMode, setMarkupMode] = useState<MarkupMode>("percent");
@@ -117,6 +310,7 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
       setName(editing?.name ?? ""); setCategory(editing?.category ?? "Горячие блюда");
       setDescription(editing?.description ?? ""); setTechNote(editing?.techNote ?? "");
       setServing(editing?.serving ?? "per-person"); setPortions(editing?.portions ?? 8);
+      setCalculateByTable(editing?.calculateByTable ?? false);
       setServingWeight(editing ? String(editing.servingWeight) : "250");
       setMarkupMode(editing?.markupMode ?? "percent");
       setMarkupValueStr(editing ? String(editing.markupValue).replace(".", ",") : "60");
@@ -127,7 +321,7 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
   }, [open, editing]);
   const parsed = rows.filter((r) => r.toTaste || r.amount > 0);
   const markupValue = parseNum(markupValueStr);
-  const draft: Recipe = { id: editing?.id ?? "draft", name, category, description, techNote, serving, portions, servingWeight: parseNum(servingWeight), markupMode, markupValue, hideFromPriceList, ingredients: parsed };
+  const draft: Recipe = { id: editing?.id ?? "draft", name, category, description, techNote, serving, calculateByTable, portions, servingWeight: parseNum(servingWeight), markupMode, markupValue, hideFromPriceList, ingredients: parsed };
   const total = recipeCost(draft, state.products);
   const pp = portions > 0 ? total / portions : 0;
   const pricePer = markupMode === "fixed" ? (portions > 0 ? markupValue / portions : 0) : pp * (1 + markupValue / 100);
@@ -143,7 +337,7 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
   const addRow = (productId: string) => { const p = state.products.find((x) => x.id === productId); if (!p) return; const def = p.unit === "кг" ? 500 : p.unit === "л" ? 200 : 1; setRows((rs) => [...rs, { productId, amount: def }]); setPickerOpen(false); };
   const save = () => {
     if (!valid) return;
-    saveRecipe({ id: editing?.id ?? uid(), name: name.trim(), category, description: description.trim(), techNote: techNote.trim(), serving, portions, servingWeight: Math.max(1, parseNum(servingWeight)), markupMode, markupValue: round2(markupValue), hideFromPriceList, ingredients: parsed.map((p) => ({ ...p, amount: Math.round(p.amount * 1_000_000) / 1_000_000 })) });
+    saveRecipe({ id: editing?.id ?? uid(), name: name.trim(), category, description: description.trim(), techNote: techNote.trim(), serving, calculateByTable, portions, servingWeight: Math.max(1, parseNum(servingWeight)), markupMode, markupValue: round2(markupValue), hideFromPriceList, ingredients: parsed.map((p) => ({ ...p, amount: Math.round(p.amount * 1_000_000) / 1_000_000 })) });
     toast(editing ? "Рецепт сохранён" : "Рецепт добавлен"); onClose();
   };
   const pickerList = state.products.filter((p) => p.name.toLowerCase().includes(pickQ.trim().toLowerCase())).sort((a, b) =>
@@ -160,9 +354,9 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
         <div>
           <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
             <div><p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-sage">Себестоимость блюда</p><p className="font-display text-[18px] leading-tight text-cream">{fmtMoney(total)}</p></div>
-            <div><p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-sage">Себест. порции</p><p className="font-display text-[15px] leading-tight text-mint">{fmtMoney(pp)}</p></div>
+            <div><p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-sage">Себест. {calculateByTable ? "стола" : "порции"}</p><p className="font-display text-[15px] leading-tight text-mint">{fmtMoney(pp)}</p></div>
             <div><p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-sage">Общий вес</p><p className="font-display text-[15px] leading-tight text-glacier">{fmtNum(recipeTotalWeight(draft, state.products))} г</p></div>
-            <div className="text-right"><p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-sage">Цена с чел-ка · {markupMode === "fixed" ? "фикс." : `+${fmtNum(markupValue)}%`}</p><p className="font-display text-[21px] leading-tight text-saffron">{fmtMoney(pricePer)}</p></div>
+            <div className="text-right"><p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-sage">Цена {recipePriceUnitLabel(draft)} · {markupMode === "fixed" ? "фикс." : `+${fmtNum(markupValue)}%`}</p><p className="font-display text-[21px] leading-tight text-saffron">{fmtMoney(pricePer)}</p></div>
           </div>
           <div className="flex items-center gap-3">
             {editing && <DangerConfirm hint="удалить?" onConfirm={() => { deleteRecipe(editing.id); toast("Рецепт удалён", "del"); onClose(); }} />}
@@ -181,10 +375,14 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
               {([{ v: "per-person", label: "Порционно", Icon: IcPlate }, { v: "shared", label: "Общим на стол", Icon: IcTable }] as const).map(({ v, label, Icon }) => { const active = serving === v; return (<button key={v} onClick={() => setServing(v)} className={`tap flex items-center justify-center gap-2 rounded-[12px] border py-2.5 text-[12.5px] font-semibold transition-colors ${active ? (v === "shared" ? "border-saffron/70 bg-saffron/12 text-saffron" : "border-mint/60 bg-mint/12 text-mint") : "border-line bg-pine-800 text-sage hover:text-cream"}`}><Icon size={15} />{label}</button>); })}
             </div>
           </Field>
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-[12px] border border-line bg-pine-800/60 px-3.5 py-3">
+            <input type="checkbox" checked={calculateByTable} onChange={(event) => setCalculateByTable(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 rounded border-line bg-pine-800 accent-saffron" />
+            <span><span className="block text-[12px] font-semibold text-cream">Рассчитывать количество по столам</span><span className="mt-0.5 block text-[10.5px] text-sage">В мероприятиях количество блюда и закупки будут зависеть от числа столов, а не гостей.</span></span>
+          </label>
           <Field label="Описание для тех. карты" hint="технологические нюансы для поваров"><textarea value={techNote} onChange={(e) => setTechNote(e.target.value)} rows={2} placeholder="Например: запекать при 180 °C 25 минут…" className={textareaCls} /></Field>
           <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2">
-            <Field label="Рассчитано на чел-к в эталоне"><Stepper value={portions} onChange={setPortions} min={1} /></Field>
-            <Field label="Выход порции, г"><input value={servingWeight} onChange={(e) => setServingWeight(e.target.value)} inputMode="numeric" className={inputCls + " font-display font-semibold"} /></Field>
+            <Field label={`Количество ${calculateByTable ? "столов" : "человек"} в эталоне`}><Stepper value={portions} onChange={setPortions} min={1} /></Field>
+            <Field label={`Выход ${calculateByTable ? "на стол" : "порции"}, г`}><input value={servingWeight} onChange={(e) => setServingWeight(e.target.value)} inputMode="numeric" className={inputCls + " font-display font-semibold"} /></Field>
           </div>
           <div>
             <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-sage">Наценка блюда</span>
@@ -276,13 +474,13 @@ function TechCardPreview({ recipe, onClose }: { recipe: Recipe; onClose: () => v
       const worksheet = XLSX.utils.aoa_to_sheet([
         [`Технологическая карта: ${recipe.name}`],
         ["Категория", recipe.category],
-        ["Выход порции", `${recipe.servingWeight} г`],
-        ["Рассчитано на", `${recipe.portions} порций`],
+        [`Выход ${recipe.calculateByTable ? "на стол" : "порции"}`, `${recipe.servingWeight} г`],
+        ["Рассчитано на", recipeCalculationCountLabel(recipe, recipe.portions)],
         ["Способ подачи", SERVING_LABEL[recipe.serving]],
         ...(recipe.description ? [["Описание", recipe.description]] : []),
         ...(recipe.techNote ? [["Технология приготовления", recipe.techNote]] : []),
         [],
-        ["Ингредиент", "На 1 порцию", "Всего"],
+        ["Ингредиент", `На 1 ${recipeCalculationUnit(recipe)}`, "Всего"],
         ...recipe.ingredients.flatMap((row) => {
           const product = state.products.find((item) => item.id === row.productId);
           if (!product) return [];
@@ -318,7 +516,7 @@ function TechCardPreview({ recipe, onClose }: { recipe: Recipe; onClose: () => v
           <div className="mb-6 border-b-2 pb-4" style={{ borderColor: "#3d3530" }}>
             <h1 className="font-display text-[24px] leading-tight">{recipe.name}</h1>
             <p className="mt-2 text-[12px]" style={{ color: "#8a7f75" }}>
-              Категория: {recipe.category} · Выход: {recipe.servingWeight} г · Рассчитано на {recipe.portions} чел.
+              Категория: {recipe.category} · Выход: {recipe.servingWeight} г · Рассчитано на {recipeCalculationCountLabel(recipe, recipe.portions)}
             </p>
             <div className="mt-2">
               <ServingBadge serving={recipe.serving} />
@@ -339,7 +537,7 @@ function TechCardPreview({ recipe, onClose }: { recipe: Recipe; onClose: () => v
               <thead>
                 <tr className="text-left text-[9.5px] uppercase tracking-[0.1em]" style={{ color: "#8a7f75" }}>
                   <th className="border-b py-1.5 pr-2 font-semibold" style={{ borderColor: "#e0d5c8" }}>Продукт</th>
-                  <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: "#e0d5c8" }}>На 1 чел.</th>
+                  <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: "#e0d5c8" }}>На 1 {recipeCalculationUnit(recipe)}</th>
                   <th className="border-b py-1.5 text-right font-semibold" style={{ borderColor: "#e0d5c8" }}>Всего</th>
                 </tr>
               </thead>

@@ -14,6 +14,7 @@ export const seedState: AppState = {
     { id: "memorial", name: "Поминки", color: "#aebfd2", isDefault: true },
   ],
   eventTypes: DEFAULT_EVENT_TYPES.map((eventType) => ({ ...eventType, excludedDishCategories: [...eventType.excludedDishCategories] })),
+  eventMenus: [],
   products: [
     { id: "p01", name: "Свиная шея", unit: "кг", category: "Мясо", price: 489, netWeight: null, updatedAt: d(-4) },
     { id: "p02", name: "Куриное филе", unit: "кг", category: "Мясо", price: 389, netWeight: null, updatedAt: d(-4) },

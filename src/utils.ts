@@ -3,6 +3,7 @@ import type {
   EventService,
   EventTypeInfo,
   AdditionalShoppingItem,
+  EventDish,
   IngredientRow,
   Product,
   ProductCategory,
@@ -97,6 +98,23 @@ export const plural = (n: number, forms: [string, string, string]): string => {
   if (d === 1) return forms[0];
   if (d >= 2 && d <= 4) return forms[1];
   return forms[2];
+};
+
+export const recipeQuantityCountLabel = (recipe: Pick<Recipe, "calculateByTable">, count: number): string =>
+  `${count} ${plural(count, recipe.calculateByTable ? ["стол", "стола", "столов"] : ["порция", "порции", "порций"])}`;
+
+export const recipeCalculationCountLabel = (recipe: Pick<Recipe, "calculateByTable">, count: number): string =>
+  `${count} ${plural(count, recipe.calculateByTable ? ["стол", "стола", "столов"] : ["человек", "человека", "человек"])}`;
+
+export const scaleEventDish = (dish: EventDish, oldCount: number, newCount: number): EventDish => {
+  const basis = dish.quantityBasis ?? { count: oldCount, portions: dish.portions };
+  const count = basis.count > 0 ? basis.count : oldCount;
+  const portions = basis.portions > 0 ? basis.portions : dish.portions;
+  return {
+    ...dish,
+    portions: Math.max(1, Math.round(portions * newCount / count)),
+    quantityBasis: { count, portions },
+  };
 };
 
 export const ingredientCost = (row: IngredientRow, products: Product[]): number => {

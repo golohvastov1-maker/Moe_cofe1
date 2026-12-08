@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type {
   AppState,
   CategoryInfo,
+  EventMenu,
   EventPlan,
   EventTypeInfo,
   PriceLogEntry,
@@ -58,22 +59,34 @@ function normalize(raw: Partial<AppState>): AppState {
         defaultGuestsPerTable: Math.max(1, eventType.defaultGuestsPerTable || 1),
         excludedDishCategories: Array.isArray(eventType.excludedDishCategories) ? eventType.excludedDishCategories : [],
         hiddenInvoiceDishCategories: Array.isArray(eventType.hiddenInvoiceDishCategories) ? eventType.hiddenInvoiceDishCategories : [],
+        menuRecipeIds: Array.isArray(eventType.menuRecipeIds) ? eventType.menuRecipeIds : [],
       }))
     : DEFAULT_EVENT_TYPES.map((eventType) => ({
         ...eventType,
         excludedDishCategories: [...eventType.excludedDishCategories],
         hiddenInvoiceDishCategories: [],
+        menuRecipeIds: [],
       }));
+  const eventMenus = Array.isArray(raw.eventMenus)
+    ? raw.eventMenus.map((menu) => ({
+        ...menu,
+        recipeIds: Array.isArray(menu.recipeIds) ? menu.recipeIds : [],
+      }))
+    : eventTypes
+        .filter((eventType) => (eventType.menuRecipeIds ?? []).length > 0)
+        .map((eventType) => ({ id: `legacy-event-menu:${eventType.name}`, name: eventType.name, recipeIds: [...(eventType.menuRecipeIds ?? [])] }));
   return {
     products,
     productCategories,
     categories: Array.isArray(raw.categories) ? raw.categories : base.categories,
     eventTypes,
+    eventMenus,
     recipes: Array.isArray(raw.recipes)
       ? raw.recipes.map((r) => ({
           ...r,
           techNote: r.techNote ?? "",
           serving: r.serving ?? "per-person",
+          calculateByTable: r.calculateByTable ?? false,
           markupMode: r.markupMode ?? "percent",
           markupValue: r.markupValue ?? (r as { markup?: number }).markup ?? 0,
           hideFromPriceList: r.hideFromPriceList ?? false,
@@ -220,6 +233,8 @@ interface StoreApi {
   deleteCategory: (id: string) => void;
   moveCategory: (id: string, direction: -1 | 1) => void;
   saveEventType: (previousName: string | null, eventType: EventTypeInfo) => void;
+  saveEventMenu: (menu: EventMenu) => boolean;
+  deleteEventMenu: (id: string) => void;
   moveEventType: (name: string, direction: -1 | 1) => void;
   saveRecipe: (r: Recipe) => void;
   deleteRecipe: (id: string) => void;
@@ -652,6 +667,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const saveEventMenu = (menu: EventMenu): boolean => {
+    const name = menu.name.trim();
+    if (!name) return false;
+    const duplicate = state.eventMenus.some((item) => item.name.toLocaleLowerCase("ru") === name.toLocaleLowerCase("ru") && item.id !== menu.id);
+    if (duplicate) return false;
+    setState((s) => ({
+      ...s,
+      eventMenus: s.eventMenus.some((item) => item.id === menu.id)
+        ? s.eventMenus.map((item) => item.id === menu.id ? { ...menu, name, recipeIds: [...new Set(menu.recipeIds)] } : item)
+        : [...s.eventMenus, { ...menu, name, recipeIds: [...new Set(menu.recipeIds)] }],
+    }));
+    return true;
+  };
+
+  const deleteEventMenu = (id: string) => {
+    setState((s) => ({ ...s, eventMenus: s.eventMenus.filter((menu) => menu.id !== id) }));
+  };
+
   const moveEventType = (name: string, direction: -1 | 1) => {
     setState((s) => {
       const eventTypes = [...s.eventTypes];
@@ -664,18 +697,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   };
 
   const saveRecipe = (r: Recipe) => {
-    setState((s) => ({
-      ...s,
-      recipes: s.recipes.some((x) => x.id === r.id)
+    setState((s) => {
+      const previous = s.recipes.find((recipe) => recipe.id === r.id);
+      const calculationUnitChanged = previous
+        && Boolean(previous.calculateByTable) !== Boolean(r.calculateByTable);
+      return {
+        ...s,
+        recipes: previous
         ? s.recipes.map((x) => (x.id === r.id ? r : x))
         : [...s.recipes, r],
-    }));
+        events: calculationUnitChanged
+          ? s.events.map((event) => {
+              const oldCount = previous.calculateByTable ? event.tablesCount : event.guests;
+              const newCount = r.calculateByTable ? event.tablesCount : event.guests;
+              return {
+                ...event,
+                dishes: event.dishes.map((dish) => {
+                  if (dish.recipeId !== r.id) return dish;
+                  const portions = oldCount > 0
+                    ? Math.max(1, Math.round(dish.portions * newCount / oldCount))
+                    : dish.portions;
+                  return { ...dish, portions, quantityBasis: { count: newCount, portions } };
+                }),
+              };
+            })
+          : s.events,
+      };
+    });
   };
 
   const deleteRecipe = (id: string) => {
     setState((s) => ({
       ...s,
       recipes: s.recipes.filter((r) => r.id !== id),
+      eventTypes: s.eventTypes.map((eventType) => ({
+        ...eventType,
+        menuRecipeIds: (eventType.menuRecipeIds ?? []).filter((recipeId) => recipeId !== id),
+      })),
+      eventMenus: s.eventMenus.map((menu) => ({
+        ...menu,
+        recipeIds: menu.recipeIds.filter((recipeId) => recipeId !== id),
+      })),
       events: s.events.map((e) => ({
         ...e,
         dishes: e.dishes.filter((d) => d.recipeId !== id),
@@ -891,6 +953,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     deleteCategory,
     moveCategory,
     saveEventType,
+    saveEventMenu,
+    deleteEventMenu,
     moveEventType,
     saveRecipe,
     deleteRecipe,

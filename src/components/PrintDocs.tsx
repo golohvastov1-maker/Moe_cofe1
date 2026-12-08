@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
 import type { ReactNode } from "react";
 import type { CombinedShoppingList, DocKind, EventPlan } from "../types";
-import { CHEF_ORDER, MENU_ORDER, SERVING_LABEL, amountUnitLabel, catStyle, compareProductCategories, eventTypeStyle, isPieceUnit, isWeighed, orderedRecipeCategories } from "../types";
+import { CHEF_ORDER, MENU_ORDER, SERVING_LABEL, amountUnitLabel, catStyle, compareProductCategories, eventTypeStyle, isPieceUnit, isWeighed, orderedRecipeCategories, recipeCalculationUnit, recipePriceUnitLabel } from "../types";
 import { useStore } from "../store";
-import { amountLabel, buildCombinedShoppingList, buildMultiShopping, buildShopping, comparePurchasePlaces, eventSummary, fmtDateLong, fmtMoney, fmtNum, pieceAmountLabel, plural, productPackageContentLabel, recipeFinalPerPortion, recipeTotalWeight, roundedPieceAmountLabel, shoppingPieceAmountLabel, todayISO } from "../utils";
+import { amountLabel, buildCombinedShoppingList, buildMultiShopping, buildShopping, comparePurchasePlaces, eventSummary, fmtDateLong, fmtMoney, fmtNum, pieceAmountLabel, plural, productPackageContentLabel, recipeCalculationCountLabel, recipeFinalPerPortion, recipeQuantityCountLabel, recipeTotalWeight, roundedPieceAmountLabel, shoppingPieceAmountLabel, todayISO } from "../utils";
 import { IcDownload, IcPrinter, IcX } from "./Icons";
 import { ServingBadge, inputCls, useToast } from "./UI";
 
@@ -33,6 +33,8 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
   const { state } = useStore();
   const sum = eventSummary(ev, state.recipes, state.products, state.eventTypes);
   const totalRows = sum.dishes.reduce((s, d) => s + d.rows.length, 0);
+  const guestPortions = sum.dishes.reduce((total, dish) => total + (dish.recipe.calculateByTable ? 0 : dish.dish.portions), 0);
+  const tablePortions = sum.dishes.reduce((total, dish) => total + (dish.recipe.calculateByTable ? dish.dish.portions : 0), 0);
   return (
     <div className="px-10 py-12" style={{ background: "#fefdfb" }}>
       <DocHeader note="технологическая карта" />
@@ -41,7 +43,11 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
           <h1 className="font-display text-[24px] leading-tight">Задание для поваров</h1>
           <p className="mt-1 text-[12.5px]" style={{ color: SOFT }}>{ev.name} · {fmtDateLong(ev.date)} · {ev.guests} {plural(ev.guests, ["гость", "гостя", "гостей"])}</p>
         </div>
-        <p className="shrink-0 text-right text-[11.5px]" style={{ color: SOFT }}>{sum.dishes.length} {plural(sum.dishes.length, ["блюдо", "блюда", "блюд"])} · {sum.portions} порций</p>
+        <p className="shrink-0 text-right text-[11.5px]" style={{ color: SOFT }}>
+          {sum.dishes.length} {plural(sum.dishes.length, ["блюдо", "блюда", "блюд"])}
+          {guestPortions > 0 && ` · ${guestPortions} ${plural(guestPortions, ["порция", "порции", "порций"])}`}
+          {tablePortions > 0 && ` · ${tablePortions} ${plural(tablePortions, ["стол", "стола", "столов"])}`}
+        </p>
       </div>
       {orderedRecipeCategories(state.categories, sum.dishes.map((dish) => dish.recipe.category), CHEF_ORDER).map((cat) => {
         const group = sum.dishes.filter((d) => d.recipe.category === cat);
@@ -58,9 +64,11 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
                     {d.overridden && <span className="text-[10px] font-bold uppercase tracking-wide" style={{ color: "#b3541e" }}>состав изменён</span>}
                   </p>
                   <p className="shrink-0 text-[11.5px]" style={{ color: SOFT }}>
-                    {d.recipe.serving === "shared" 
-                      ? `${Math.ceil(ev.guests / d.recipe.portions)} подач × ${d.recipe.servingWeight * d.recipe.portions} г`
-                      : `${ev.guests} гостей × ${d.recipe.servingWeight} г`}
+                    {d.recipe.calculateByTable
+                      ? `${recipeQuantityCountLabel(d.recipe, d.dish.portions)} × ${d.recipe.servingWeight} г`
+                      : d.recipe.serving === "shared"
+                      ? `${Math.ceil(d.dish.portions / d.recipe.portions)} подач × ${d.recipe.servingWeight * d.recipe.portions} г`
+                      : `${d.dish.portions} порций × ${d.recipe.servingWeight} г`}
                   </p>
                 </div>
                 {d.recipe.techNote && <p className="mt-1 border-l-2 py-0.5 pl-2.5 text-[10.5px] italic leading-relaxed" style={{ borderColor: GOLD, color: SOFT }}>{d.recipe.techNote}</p>}
@@ -68,9 +76,9 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
                   <thead>
                     <tr className="text-left text-[9.5px] uppercase tracking-[0.1em]" style={{ color: SOFT, background: "#f5f0e8" }}>
                       <th className="border-b py-1 pr-2 font-semibold" style={{ borderColor: RULE }}>Ингредиент</th>
-                      {d.recipe.serving === "shared" && <th className="border-b py-1 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>на 1 чел.</th>}
+                      {d.recipe.serving === "shared" && !d.recipe.calculateByTable && <th className="border-b py-1 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>на 1 чел.</th>}
                       <th className="border-b py-1 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>
-                        {d.recipe.serving === "shared" ? `на ${d.recipe.portions} чел.` : "на 1 чел."}
+                        {d.recipe.calculateByTable ? "на 1 стол" : d.recipe.serving === "shared" ? `на ${d.recipe.portions} чел.` : "на 1 чел."}
                       </th>
                       <th className="border-b py-1 text-right font-semibold" style={{ borderColor: RULE }}>всего</th>
                     </tr>
@@ -80,12 +88,12 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
                       const p = state.products.find((x) => x.id === row.productId);
                       if (!p) return null;
                       const perPerson = row.amount / d.recipe.portions;
-                      const total = perPerson * ev.guests;
-                      const displayAmount = d.recipe.serving === "shared" ? row.amount : perPerson;
+                      const total = perPerson * d.dish.portions;
+                      const displayAmount = d.recipe.serving === "shared" && !d.recipe.calculateByTable ? row.amount : perPerson;
                       return (
                         <tr key={p.id} style={{ background: idx % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
                           <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{p.name}</td>
-                          {d.recipe.serving === "shared" && (
+                          {d.recipe.serving === "shared" && !d.recipe.calculateByTable && (
                             <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>
                               {row.toTaste ? "По вкусу" : isWeighed(p.unit) ? amountLabel(perPerson, p.unit) : roundedPieceAmountLabel(p, perPerson)}
                             </td>
@@ -301,13 +309,13 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
                     <thead><tr className="text-left text-[9.5px] uppercase tracking-[0.1em]" style={{ color: SOFT, background: "#f5f0e8" }}>
                       <th className="border-b py-1.5 pr-2 font-semibold" style={{ borderColor: RULE }}>Блюдо</th>
                       <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Способ подачи</th>
-                      <th className="border-b py-1.5 text-right font-semibold" style={{ borderColor: RULE }}>Порций</th>
+                      <th className="border-b py-1.5 text-right font-semibold" style={{ borderColor: RULE }}>Количество</th>
                     </tr></thead>
                     <tbody>{group.map((dish, index) => (
                       <tr key={dish.recipe.id} style={{ background: index % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
                         <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{dish.recipe.name}</td>
                         <td className="border-b py-1.5 pr-2 text-right" style={{ borderColor: RULE }}>{SERVING_LABEL[dish.recipe.serving]}</td>
-                        <td className="border-b py-1.5 text-right tabular-nums" style={{ borderColor: RULE }}>{dish.dish.portions}</td>
+                        <td className="border-b py-1.5 text-right tabular-nums" style={{ borderColor: RULE }}>{recipeQuantityCountLabel(dish.recipe, dish.dish.portions)}</td>
                       </tr>
                     ))}</tbody>
                   </table>
@@ -368,8 +376,8 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
                   <thead>
                     <tr className="text-left text-[9.5px] uppercase tracking-[0.1em]" style={{ color: SOFT, background: "#f5f0e8" }}>
                       <th className="border-b py-1.5 pr-2 font-semibold" style={{ borderColor: RULE }}>Блюдо</th>
-                      <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Порций</th>
-                      <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Цена с чел-ка</th>
+                      <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Количество</th>
+                      <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Цена за единицу</th>
                       <th className="border-b py-1.5 text-right font-semibold" style={{ borderColor: RULE }}>Сумма</th>
                     </tr>
                   </thead>
@@ -380,7 +388,7 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
                           <span className="inline-flex flex-wrap items-center gap-1.5">{d.recipe.name}<ServingBadge serving={d.recipe.serving} light /></span>
                           {d.dish.discount > 0 && <span className="ml-2 text-[9.5px] font-bold" style={{ color: "#ef4444" }}>скидка −{d.dish.discount}%</span>}
                         </td>
-                        <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{d.dish.portions}</td>
+                        <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{recipeQuantityCountLabel(d.recipe, d.dish.portions)}</td>
                         <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{fmtMoney(d.clientPerPortion)}</td>
                         <td className="border-b py-1.5 text-right font-semibold tabular-nums" style={{ borderColor: RULE }}>{d.includedInEventTotal ? fmtMoney(d.clientPerPortion * d.dish.portions) : "Не входит в итог"}</td>
                       </tr>
@@ -414,8 +422,8 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
                       <thead>
                         <tr className="text-left text-[9.5px] uppercase tracking-[0.1em]" style={{ color: SOFT, background: "#f5f0e8" }}>
                           <th className="border-b py-1.5 pr-2 font-semibold" style={{ borderColor: RULE }}>Блюдо</th>
-                          <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Порций</th>
-                          <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Цена за порцию</th>
+                          <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Количество</th>
+                          <th className="border-b py-1.5 pr-2 text-right font-semibold" style={{ borderColor: RULE }}>Цена за единицу</th>
                           <th className="border-b py-1.5 text-right font-semibold" style={{ borderColor: RULE }}>Стоимость</th>
                         </tr>
                       </thead>
@@ -426,7 +434,7 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
                               {dish.recipe.name}
                               {dish.dish.discount > 0 && <span className="ml-2 text-[9px] font-bold" style={{ color: "#ef4444" }}>скидка −{dish.dish.discount}%</span>}
                             </td>
-                            <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{dish.dish.portions}</td>
+                            <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{recipeQuantityCountLabel(dish.recipe, dish.dish.portions)}</td>
                             <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{fmtMoney(dish.clientPerPortion)}</td>
                             <td className="border-b py-1.5 text-right font-semibold tabular-nums" style={{ borderColor: RULE }}>{dish.includedInEventTotal ? fmtMoney(dish.clientPerPortion * dish.dish.portions) : "Не входит в итог"}</td>
                           </tr>
@@ -524,7 +532,7 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
         
         wsData.push([cat]);
         group.forEach((d) => {
-          wsData.push([d.recipe.name, `${d.dish.portions} порций`]);
+          wsData.push([d.recipe.name, recipeQuantityCountLabel(d.recipe, d.dish.portions)]);
           d.rows.forEach((row) => {
             const p = state.products.find((x) => x.id === row.productId);
             if (p) {
@@ -533,7 +541,7 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
                 return;
               }
               const perPerson = row.amount / d.recipe.portions;
-              const total = perPerson * event.guests;
+              const total = perPerson * d.dish.portions;
               wsData.push(["", p.name, isWeighed(p.unit) ? amountLabel(total, p.unit) : roundedPieceAmountLabel(p, total)]);
             }
           });
@@ -592,8 +600,8 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
           const group = sum.dishes.filter((dish) => dish.showInClientInvoice && dish.recipe.category === category);
           if (group.length === 0) return;
           wsData.push([category]);
-          wsData.push(["Блюдо", "Способ подачи", "Порций"]);
-          group.forEach((dish) => wsData.push([dish.recipe.name, SERVING_LABEL[dish.recipe.serving], dish.dish.portions]));
+          wsData.push(["Блюдо", "Способ подачи", "Количество"]);
+          group.forEach((dish) => wsData.push([dish.recipe.name, SERVING_LABEL[dish.recipe.serving], recipeQuantityCountLabel(dish.recipe, dish.dish.portions)]));
           wsData.push([]);
         });
         if (event.services.length > 0) {
@@ -616,11 +624,11 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
           if (group.length === 0) return;
           
           wsData.push([cat]);
-          wsData.push(["Блюдо", "Порций", "Цена с чел-ка", "Сумма"]);
+          wsData.push(["Блюдо", "Количество", "Цена за единицу", "Сумма"]);
           group.forEach((d) => {
             wsData.push([
               d.recipe.name + (d.dish.discount > 0 ? ` (скидка -${d.dish.discount}%)` : ""),
-              d.dish.portions,
+              recipeQuantityCountLabel(d.recipe, d.dish.portions),
               fmtMoney(d.clientPerPortion),
               d.includedInEventTotal ? fmtMoney(d.clientPerPortion * d.dish.portions) : "Не входит в итог"
             ]);
@@ -641,11 +649,11 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
         if (additionalDishes.length > 0) {
           if (event.services.length > 0) wsData.push([]);
           wsData.push(["Дополнительные блюда"]);
-          wsData.push(["Блюдо", "Порций", "Цена за порцию", "Стоимость"]);
+          wsData.push(["Блюдо", "Количество", "Цена за единицу", "Стоимость"]);
           additionalDishes.forEach((dish) => {
             wsData.push([
               dish.recipe.name + (dish.dish.discount > 0 ? ` (скидка -${dish.dish.discount}%)` : ""),
-              dish.dish.portions,
+              recipeQuantityCountLabel(dish.recipe, dish.dish.portions),
               fmtMoney(dish.clientPerPortion),
               dish.includedInEventTotal ? fmtMoney(dish.clientPerPortion * dish.dish.portions) : "Не входит в итог",
             ]);
@@ -893,7 +901,7 @@ function CombinedShoppingDoc({ list }: { list: CombinedShoppingList }) {
   );
 }
 
-export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function RecipesPricePreview({ open, onClose, eventMenuId = null }: { open: boolean; onClose: () => void; eventMenuId?: string | null }) {
   const { state } = useStore();
   const toast = useToast();
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
@@ -901,11 +909,16 @@ export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose:
 
   useEffect(() => {
     if (open) {
+      if (eventMenuId) {
+        setSelectedCategories([]);
+        setShowSelection(false);
+        return;
+      }
       const defaultCategories = state.categories.filter((c) => c.isDefault && c.name !== "Поминки").map((c) => c.name);
       setSelectedCategories(defaultCategories);
       setShowSelection(true);
     }
-  }, [open, state.categories]);
+  }, [open, state.categories, eventMenuId]);
 
   if (!open) return null;
 
@@ -914,6 +927,12 @@ export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose:
   };
 
   const handlePrint = () => { setShowSelection(false); };
+  const eventMenu = eventMenuId ? state.eventMenus.find((item) => item.id === eventMenuId) : undefined;
+  const selectedRecipeIds = eventMenuId ? eventMenu?.recipeIds ?? [] : undefined;
+  const priceRecipes = selectedRecipeIds
+    ? state.recipes.filter((recipe) => selectedRecipeIds.includes(recipe.id) && !recipe.hideFromPriceList)
+    : state.recipes;
+  const priceCategories = orderedRecipeCategories(state.categories, priceRecipes.map((recipe) => recipe.category), MENU_ORDER);
   
   const exportToExcel = async () => {
     const XLSX = await import("xlsx").catch((error: unknown) => {
@@ -923,18 +942,18 @@ export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose:
     });
     if (!XLSX) return;
     const wsData: any[][] = [
-      ["Прайс-лист блюд"],
+      [eventMenu ? `Меню · ${eventMenu.name}` : "Прайс-лист блюд"],
       [`Конечные цены с наценкой · ${fmtDateLong(todayISO())}`],
       []
     ];
     
-    orderedRecipeCategories(state.categories, state.recipes.map((recipe) => recipe.category), MENU_ORDER).forEach((cat) => {
-      if (!selectedCategories.includes(cat)) return;
-      const group = state.recipes.filter((r) => r.category === cat).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    priceCategories.forEach((cat) => {
+      if (!eventMenuId && !selectedCategories.includes(cat)) return;
+      const group = priceRecipes.filter((r) => r.category === cat).sort((a, b) => a.name.localeCompare(b.name, "ru"));
       if (group.length === 0) return;
       
       wsData.push([cat]);
-      wsData.push(["Название", "Способ подачи", "Выход (г)", "Общий вес (г)", "Рассчитано на чел-к", "Цена с чел-ка", "Блюдо целиком"]);
+      wsData.push(["Название", "Способ подачи", "Выход (г)", "Общий вес (г)", "Единица расчёта", "Рассчитано на", "Цена за единицу", "Блюдо целиком"]);
       
       group.forEach((r) => {
         wsData.push([
@@ -942,7 +961,8 @@ export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose:
           SERVING_LABEL[r.serving],
           r.servingWeight,
           recipeTotalWeight(r, state.products),
-          r.portions,
+          recipeCalculationUnit(r),
+          recipeCalculationCountLabel(r, r.portions),
           fmtMoney(recipeFinalPerPortion(r, state.products)),
           fmtMoney(recipeFinalPerPortion(r, state.products) * r.portions)
         ]);
@@ -953,10 +973,11 @@ export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose:
     const ws = XLSX.utils.aoa_to_sheet(wsData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Прайс-лист");
-    XLSX.writeFile(wb, `Прайс-лист блюд.xlsx`);
+    const fileLabel = eventMenu ? `Меню - ${eventMenu.name}` : "Прайс-лист блюд";
+    XLSX.writeFile(wb, `${fileLabel.replace(/[\\/:*?"<>|]/g, "-")}.xlsx`);
   };
 
-  if (showSelection) {
+  if (!eventMenuId && showSelection) {
     return (
       <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#04100c]/97 backdrop-blur-md">
         <div className="w-full max-w-[600px] rounded-[16px] border border-line bg-pine-900 p-6 shadow-2xl">
@@ -991,24 +1012,30 @@ export function RecipesPricePreview({ open, onClose }: { open: boolean; onClose:
   }
 
   return (
-    <PreviewShell title="Прайс-лист блюд" subtitle="Конечные цены по кулинарному справочнику" onClose={onClose} onExportExcel={exportToExcel}>
-      <RecipesPriceDoc selectedCategories={selectedCategories} />
+    <PreviewShell title={eventMenu ? `Меню · ${eventMenu.name}` : "Прайс-лист блюд"} subtitle="Конечные цены по кулинарному справочнику" onClose={onClose} onExportExcel={exportToExcel}>
+      <RecipesPriceDoc selectedCategories={selectedCategories} eventMenuId={eventMenuId} />
     </PreviewShell>
   );
 }
 
-function RecipesPriceDoc({ selectedCategories }: { selectedCategories: string[] }) {
+function RecipesPriceDoc({ selectedCategories, eventMenuId }: { selectedCategories: string[]; eventMenuId: string | null }) {
   const { state } = useStore();
+  const eventMenu = eventMenuId ? state.eventMenus.find((item) => item.id === eventMenuId) : undefined;
+  const selectedRecipeIds = eventMenuId ? eventMenu?.recipeIds ?? [] : undefined;
+  const priceRecipes = selectedRecipeIds
+    ? state.recipes.filter((recipe) => selectedRecipeIds.includes(recipe.id) && !recipe.hideFromPriceList)
+    : state.recipes;
+  const priceCategories = orderedRecipeCategories(state.categories, priceRecipes.map((recipe) => recipe.category), MENU_ORDER);
   return (
     <div className="px-10 py-12" style={{ background: "#fefdfb" }}>
       <DocHeader note="кулинарный справочник" />
       <div className="border-b-2 pb-4" style={{ borderColor: INK }}>
-        <h1 className="font-display text-[24px] leading-tight">Прайс-лист блюд</h1>
+        <h1 className="font-display text-[24px] leading-tight">{eventMenu ? `Меню · ${eventMenu.name}` : "Прайс-лист блюд"}</h1>
         <p className="mt-1 text-[12.5px]" style={{ color: SOFT }}>Конечные цены с наценкой · {fmtDateLong(todayISO())}</p>
       </div>
-      {orderedRecipeCategories(state.categories, state.recipes.map((recipe) => recipe.category), MENU_ORDER).map((cat) => {
-        if (!selectedCategories.includes(cat)) return null;
-        const group = state.recipes.filter((r) => r.category === cat && !r.hideFromPriceList).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+      {priceCategories.map((cat) => {
+        if (!eventMenuId && !selectedCategories.includes(cat)) return null;
+        const group = priceRecipes.filter((r) => r.category === cat).sort((a, b) => a.name.localeCompare(b.name, "ru"));
         if (group.length === 0) return null;
         return (
           <div key={cat} className="mt-6">
@@ -1024,7 +1051,7 @@ function RecipesPriceDoc({ selectedCategories }: { selectedCategories: string[] 
                     </td>
                     <td className="w-[120px] border-b py-2.5 pr-3 text-right align-top tabular-nums" style={{ borderColor: RULE }}>
                       <p className="font-display text-[14px] font-semibold">{fmtMoney(recipeFinalPerPortion(r, state.products))}</p>
-                      <p className="text-[9.5px]" style={{ color: SOFT }}>цена с чел-ка</p>
+                      <p className="text-[9.5px]" style={{ color: SOFT }}>цена {recipePriceUnitLabel(r)}</p>
                     </td>
                   </tr>
                 ))}
@@ -1033,6 +1060,7 @@ function RecipesPriceDoc({ selectedCategories }: { selectedCategories: string[] 
           </div>
         );
       })}
+      {eventMenuId && priceRecipes.length === 0 && <p className="mt-8 text-center text-[12px]" style={{ color: SOFT }}>В этом меню пока нет доступных блюд.</p>}
       <p className="mt-8 text-[10px] leading-relaxed" style={{ color: SOFT }}>Цены указаны с учётом наценки и могут корректироваться скидками при формировании счёта на мероприятие.</p>
     </div>
   );

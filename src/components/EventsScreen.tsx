@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { EventPlan, EventType, EventTypeInfo } from "../types";
 import { compareProductCategories, eventTypeStyle, isWeighed } from "../types";
 import { useStore } from "../store";
-import { amountLabel, comparePurchasePlaces, daysUntilLabel, eventSummary, fmtDateShort, fmtMoney, isGuestCountUnit, pieceAmountLabel, plural, shoppingPieceAmountLabel, todayISO, uid } from "../utils";
+import { amountLabel, comparePurchasePlaces, daysUntilLabel, eventSummary, fmtDateShort, fmtMoney, isGuestCountUnit, pieceAmountLabel, plural, scaleEventDish, shoppingPieceAmountLabel, todayISO, uid } from "../utils";
 import { DangerConfirm, EmptyState, Field, Modal, Segmented, Stepper, StepperInput, inputCls, useToast } from "./UI";
 import { IcCalendar, IcPlus, IcSearch, IcX, IcDoc, IcDownload, IcPrinter } from "./Icons";
 import { MultiShoppingPreview } from "./PrintDocs";
@@ -465,6 +465,7 @@ function EventTypesManager({ open, onClose }: { open: boolean; onClose: () => vo
       defaultGuestsPerTable: guests,
       excludedDishCategories: excludedCategories,
       hiddenInvoiceDishCategories: hiddenInvoiceCategories,
+      menuRecipeIds: editing?.menuRecipeIds ?? [],
     });
     setEditingName(null);
     setEditorOpen(false);
@@ -562,13 +563,19 @@ export function EventSheet({ open, onClose, editing }: { open: boolean; onClose:
   const save = () => {
     if (!valid) return;
     const sourceEvent = state.events.find((event) => event.id === sourceEventId);
+    const baseEvent = editing ?? sourceEvent;
     const dishes = editing?.dishes ?? sourceEvent?.dishes.map((dish) => ({
       ...dish,
       overrides: dish.overrides?.map((row) => ({ ...row })) ?? null,
     })) ?? [];
-    const guestRatio = editing && editing.guests > 0 ? guests / editing.guests : 1;
-    const updatedDishes = editing && guests !== editing.guests
-      ? dishes.map((dish) => ({ ...dish, portions: Math.max(1, Math.round(dish.portions * guestRatio)) }))
+    const updatedDishes = baseEvent
+      ? dishes.map((dish) => {
+          const recipe = state.recipes.find((item) => item.id === dish.recipeId);
+          if (!recipe) return dish;
+          const oldCount = recipe.calculateByTable ? baseEvent.tablesCount : baseEvent.guests;
+          const newCount = recipe.calculateByTable ? tablesCount : guests;
+          return scaleEventDish(dish, oldCount, newCount);
+        })
       : dishes;
     const services = (editing?.services ?? []).map((service) =>
       editing && guests !== editing.guests && isGuestCountUnit(service.unit)

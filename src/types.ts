@@ -80,6 +80,13 @@ export interface EventTypeInfo {
   defaultGuestsPerTable: number;
   excludedDishCategories: Category[];
   hiddenInvoiceDishCategories?: Category[];
+  menuRecipeIds?: string[];
+}
+
+export interface EventMenu {
+  id: string;
+  name: string;
+  recipeIds: string[];
 }
 
 export const DEFAULT_EVENT_TYPES: EventTypeInfo[] = [
@@ -173,6 +180,7 @@ export interface Recipe {
   description: string;
   techNote: string;
   serving: ServingStyle;
+  calculateByTable?: boolean;
   portions: number;
   servingWeight: number;
   markupMode: MarkupMode;
@@ -180,6 +188,12 @@ export interface Recipe {
   ingredients: IngredientRow[];
   hideFromPriceList?: boolean;
 }
+
+export const recipeCalculationUnit = (recipe: Pick<Recipe, "calculateByTable">) =>
+  recipe.calculateByTable ? "стол" : "чел.";
+
+export const recipePriceUnitLabel = (recipe: Pick<Recipe, "calculateByTable">) =>
+  recipe.calculateByTable ? "за стол" : "с чел-ка";
 
 export interface Service {
   id: string;
@@ -191,6 +205,7 @@ export interface Service {
 export interface EventDish {
   recipeId: string;
   portions: number;
+  quantityBasis?: { count: number; portions: number };
   discount: number;
   overrides: IngredientRow[] | null;
   comment?: string;
@@ -290,6 +305,7 @@ export interface AppState {
   priceLog: PriceLogEntry[];
   categories: CategoryInfo[];
   eventTypes: EventTypeInfo[];
+  eventMenus: EventMenu[];
   recipes: Recipe[];
   services: Service[];
   events: EventPlan[];
