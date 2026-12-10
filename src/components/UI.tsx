@@ -8,6 +8,9 @@ export const inputCls = "w-full rounded-[12px] border border-line bg-pine-800 px
 export const selectCls = inputCls + " appearance-none";
 export const textareaCls = inputCls + " resize-none leading-relaxed";
 
+let openModalCount = 0;
+let previousBodyOverflow = "";
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block">
@@ -55,8 +58,16 @@ export function Modal({ open, onClose, title, subtitle, footer, maxW = "max-w-[5
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = ""; };
+    if (openModalCount === 0) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    openModalCount += 1;
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) document.body.style.overflow = previousBodyOverflow;
+    };
   }, [open, onClose]);
   if (!open) return null;
   return (
