@@ -261,10 +261,22 @@ function IngredientEditor({ ev, recipeId, onClose }: { ev: EventPlan; recipeId: 
   const recipe = state.recipes.find((r) => r.id === recipeId);
   const [rows, setRows] = useState<IngredientRow[] | null>(null);
   const [swapFor, setSwapFor] = useState<string | null>(null);
+  const [productSearch, setProductSearch] = useState("");
+  const [productSort, setProductSort] = useState<"name" | "category" | "price-asc" | "price-desc">("name");
   const [comment, setComment] = useState(dish?.comment ?? "");
   if (!dish || !recipe) return null;
   const current: IngredientRow[] = rows ?? dish.overrides ?? recipe.ingredients;
   const overridden = rows !== null || dish.overrides !== null;
+  const replacementProducts = state.products
+    .filter((product) => product.id !== swapFor && product.name.toLocaleLowerCase("ru").includes(productSearch.trim().toLocaleLowerCase("ru")))
+    .sort((a, b) => {
+      if (productSort === "category") {
+        return compareProductCategories(a.category, b.category, state.productCategories) || a.name.localeCompare(b.name, "ru");
+      }
+      if (productSort === "price-asc") return a.price - b.price || a.name.localeCompare(b.name, "ru");
+      if (productSort === "price-desc") return b.price - a.price || a.name.localeCompare(b.name, "ru");
+      return a.name.localeCompare(b.name, "ru");
+    });
   const costPer = current.reduce((s, row) => s + ingredientCost(row, state.products), 0) / Math.max(1, recipe.portions);
   const setRow = (idx: number, patch: Partial<IngredientRow>) => setRows(current.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   const setToTaste = (idx: number, checked: boolean) => setRows(current.map((row, i) => {
@@ -336,7 +348,34 @@ function IngredientEditor({ ev, recipeId, onClose }: { ev: EventPlan; recipeId: 
           </Field>
         </div>
       </Modal>
-      {swapFor && (<Modal open onClose={() => setSwapFor(null)} title="Заменить продукт" subtitle="Выберите продукт из базы"><div className="space-y-2 pb-2">{state.products.filter((p) => p.id !== swapFor).sort((a, b) => a.name.localeCompare(b.name, "ru")).map((p) => (<button key={p.id} onClick={() => swap(swapFor, p.id)} className="tap flex w-full items-center gap-3 rounded-[12px] border border-line bg-pine-800 px-3.5 py-2.5 text-left hover:border-saffron/40"><span className="min-w-0 grow"><span className="block truncate text-[13.5px] font-semibold text-cream">{p.name}</span><span className="text-[11px] text-sage">{fmtMoney(p.price)} / {p.unit}</span></span><IcPlus size={15} className="shrink-0 text-saffron" /></button>))}</div></Modal>)}
+      {swapFor && (
+        <Modal open onClose={() => { setSwapFor(null); setProductSearch(""); }} title="Заменить продукт" subtitle="Выберите продукт из базы">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="relative min-w-0 grow">
+              <IcSearch size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sage" />
+              <input autoFocus value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Поиск по продуктам…" className={inputCls + " pl-10"} />
+            </div>
+            <select aria-label="Сортировка продуктов" value={productSort} onChange={(event) => setProductSort(event.target.value as typeof productSort)} className={selectCls + " sm:w-[190px]"}>
+              <option value="name">По названию</option>
+              <option value="category">По категории</option>
+              <option value="price-asc">Сначала дешевле</option>
+              <option value="price-desc">Сначала дороже</option>
+            </select>
+          </div>
+          <div className="mt-3 space-y-2 pb-2">
+            {replacementProducts.map((product) => (
+              <button key={product.id} onClick={() => { swap(swapFor, product.id); setProductSearch(""); }} className="tap flex w-full items-center gap-3 rounded-[12px] border border-line bg-pine-800 px-3.5 py-2.5 text-left hover:border-saffron/40">
+                <span className="min-w-0 grow">
+                  <span className="block truncate text-[13.5px] font-semibold text-cream">{product.name}</span>
+                  <span className="text-[11px] text-sage">{product.category} · {fmtMoney(product.price)} / {product.unit}</span>
+                </span>
+                <IcPlus size={15} className="shrink-0 text-saffron" />
+              </button>
+            ))}
+            {replacementProducts.length === 0 && <p className="py-6 text-center text-[13px] text-sage">Продукты не найдены</p>}
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

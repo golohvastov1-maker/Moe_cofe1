@@ -334,6 +334,13 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
     return { ...r, toTaste: checked, amount: checked ? 0 : defaultAmount };
   }));
   const removeRow = (idx: number) => setRows((rs) => rs.filter((_, i) => i !== idx));
+  const moveRow = (idx: number, offset: -1 | 1) => setRows((rs) => {
+    const target = idx + offset;
+    if (target < 0 || target >= rs.length) return rs;
+    const reordered = [...rs];
+    [reordered[idx], reordered[target]] = [reordered[target], reordered[idx]];
+    return reordered;
+  });
   const addRow = (productId: string) => { const p = state.products.find((x) => x.id === productId); if (!p) return; const def = p.unit === "кг" ? 500 : p.unit === "л" ? 200 : 1; setRows((rs) => [...rs, { productId, amount: def }]); setPickerOpen(false); };
   const save = () => {
     if (!valid) return;
@@ -407,7 +414,11 @@ function RecipeSheet({ open, onClose, editing, onPreviewTechCard }: { open: bool
                   <div key={p.id} className={`reveal rounded-[13px] border bg-pine-700/70 p-3 ${r.toTaste ? "border-saffron/40" : "border-line"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <p className="min-w-0 truncate text-[13.5px] font-semibold text-cream">{p.name}</p>
-                      <button onClick={() => removeRow(i)} className="tap grid h-6 w-6 shrink-0 place-items-center rounded-full text-sage hover:text-coral"><IcX size={13} /></button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button type="button" disabled={i === 0} onClick={() => moveRow(i, -1)} aria-label={`Переместить ${p.name} выше`} title="Переместить выше" className="tap grid h-7 w-7 place-items-center rounded-full text-sage hover:text-saffron disabled:opacity-30">↑</button>
+                        <button type="button" disabled={i === rows.length - 1} onClick={() => moveRow(i, 1)} aria-label={`Переместить ${p.name} ниже`} title="Переместить ниже" className="tap grid h-7 w-7 place-items-center rounded-full text-sage hover:text-saffron disabled:opacity-30">↓</button>
+                        <button type="button" onClick={() => removeRow(i)} aria-label={`Убрать ${p.name}`} className="tap grid h-6 w-6 place-items-center rounded-full text-sage hover:text-coral"><IcX size={13} /></button>
+                      </div>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       {r.toTaste
