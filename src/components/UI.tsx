@@ -86,7 +86,7 @@ export function Modal({ open, onClose, title, subtitle, footer, maxW = "max-w-[5
           </button>
         </div>
         <div className="scroll-thin grow overflow-y-auto px-5 pb-2">{children}</div>
-        {footer && <div className="border-t border-line bg-pine-850/80 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-12px_30px_rgba(0,0,0,0.25)] sm:px-5 sm:py-4">{footer}</div>}
+        {footer && <div className="border-t border-line bg-pine-850/80 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-12px_30px_rgba(0,0,0,0.25)] sm:px-5 sm:py-4 [&>*]:max-w-full [&>*]:flex-wrap">{footer}</div>}
       </div>
     </div>
   );

@@ -49,7 +49,7 @@ function DetailInner({ ev, onBack }: { ev: EventPlan; onBack: () => void }) {
   ];
   return (
     <section className="px-5 pb-8 pt-5 md:px-8">
-      <div className="reveal flex items-center gap-2">
+      <div className="reveal flex flex-wrap items-center gap-2">
         <button onClick={onBack} aria-label="Назад" className="tap grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line text-sage hover:text-cream"><IcChevronLeft size={18} /></button>
         <div className="min-w-0 grow">
           <div className="flex items-center gap-2"><h1 className="truncate font-display text-[19px] leading-tight text-cream">{ev.name}</h1><span className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.05em]" style={{ color: typeSt.fg, background: typeSt.bg }}>{ev.type}</span></div>
@@ -213,8 +213,8 @@ function MenuTab({ ev, onAdd, onReplace, onEditDish, sortBy, setSortBy }: { ev: 
                   const line = d.clientPerPortion * d.dish.portions;
                   return (
                     <div key={d.recipe.id} className="reveal rounded-[14px] border border-line bg-pine-800 p-3.5" style={{ animationDelay: `${Math.min(i * 40, 300)}ms` }}>
-                      <div className="flex items-center gap-2">
-                        <div className="min-w-0 grow">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="min-w-0 basis-full grow md:basis-auto">
                           <div className="flex flex-wrap items-center gap-2"><p className="truncate text-[13.5px] font-semibold text-cream">{d.recipe.name}</p><ServingBadge serving={d.recipe.serving} />{d.recipe.calculateByTable && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">по столам</span>}{d.dish.clientProvided && <span className="shrink-0 rounded-full border border-glacier/30 bg-glacier/10 px-2 py-0.5 text-[9px] font-bold uppercase text-glacier">клиент</span>}{d.overridden && <span className="shrink-0 rounded-full border border-glacier/30 bg-glacier/10 px-2 py-0.5 text-[9px] font-bold uppercase text-glacier">состав изменён</span>}{d.dish.comment && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">есть комментарий</span>}</div>
                           <p className="mt-0.5 text-[11px] text-sage">{fmtMoney(basePer)} {recipePriceUnitLabel(d.recipe)} · выход {d.recipe.servingWeight} г{disc > 0 && <span className="text-coral"> · скидка −{disc}%</span>}</p>
                           {!d.includedInEventTotal && <p className="mt-0.5 text-[10px] font-semibold text-sage">Не учитывается в стоимости мероприятия</p>}
@@ -258,7 +258,7 @@ function AddDishPicker({ open, onClose, ev, replacingRecipeId, onAdd }: { open: 
       <div className="relative"><IcSearch size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sage" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по рецептам…" className={inputCls + " pl-10"} autoFocus /></div>
       <div className="mt-3 flex flex-wrap gap-1.5 pb-1">{(["все", ...state.categories.map(c => c.name)] as const).map((c) => (<button key={c} onClick={() => setCat(c)} aria-pressed={cat === c} className={`tap shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors ${cat === c ? "border-saffron/60 bg-saffron/15 text-saffron" : "border-line bg-pine-800 text-sage hover:text-cream"}`}>{c === "все" ? "Все категории" : c}</button>))}</div>
       <div className="mt-3 space-y-2 pb-2">
-        {list.map((r) => { const st = catStyle(r.category); const added = ev.dishes.some((d) => d.recipeId === r.id && d.recipeId !== replacingRecipeId); return (<button key={r.id} disabled={added} onClick={() => onAdd(r.id)} className={`tap flex w-full items-center gap-3 rounded-[12px] border px-3.5 py-3 text-left transition-colors ${added ? "border-mint/25 bg-mint/6 opacity-60" : "border-line bg-pine-800 hover:border-saffron/40"}`}><span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]" style={{ background: st.bg, color: st.fg }}><IcBook size={17} /></span><span className="min-w-0 grow"><span className="block truncate text-[13.5px] font-semibold text-cream">{r.name}</span><span className="text-[11px] text-sage">{r.category} · рассчитано на {recipeCalculationCountLabel(r, r.portions)}</span></span><span className="shrink-0 text-right"><span className="block font-display text-[13px] font-bold text-mint">{fmtMoney(recipeFinalPerPortion(r, state.products))}</span><span className="text-[10px] text-sage">{recipePriceUnitLabel(r)}</span></span>{added ? (<span className="shrink-0 text-[11px] font-bold text-mint">в меню</span>) : (<IcPlus size={16} className="shrink-0 text-saffron" />)}</button>); })}
+        {list.map((r) => { const st = catStyle(r.category); const added = ev.dishes.some((d) => d.recipeId === r.id && d.recipeId !== replacingRecipeId); return (<button key={r.id} disabled={added} onClick={() => onAdd(r.id)} className={`tap flex w-full flex-wrap items-center gap-2.5 rounded-[12px] border px-3.5 py-3 text-left transition-colors sm:flex-nowrap sm:gap-3 ${added ? "border-mint/25 bg-mint/6 opacity-60" : "border-line bg-pine-800 hover:border-saffron/40"}`}><span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]" style={{ background: st.bg, color: st.fg }}><IcBook size={17} /></span><span className="min-w-0 grow basis-[calc(100%-52px)] sm:basis-auto"><span className="block truncate text-[13.5px] font-semibold text-cream">{r.name}</span><span className="text-[11px] text-sage">{r.category} · рассчитано на {recipeCalculationCountLabel(r, r.portions)}</span></span><span className="ml-11 shrink-0 text-left sm:ml-0 sm:text-right"><span className="block font-display text-[13px] font-bold text-mint">{fmtMoney(recipeFinalPerPortion(r, state.products))}</span><span className="text-[10px] text-sage">{recipePriceUnitLabel(r)}</span></span>{added ? (<span className="ml-auto shrink-0 text-[11px] font-bold text-mint">в меню</span>) : (<IcPlus size={16} className="ml-auto shrink-0 text-saffron" />)}</button>); })}
         {list.length === 0 && <p className="py-6 text-center text-[13px] text-sage">Ничего не нашлось</p>}
       </div>
     </Modal>
@@ -303,7 +303,7 @@ function IngredientEditor({ ev, recipeId, onClose }: { ev: EventPlan; recipeId: 
   return (
     <>
       <Modal open onClose={onClose} title={recipe.name} subtitle="Изменения касаются только этого мероприятия — рецепт в справочнике не меняется" maxW="max-w-[600px]" footer={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {overridden && dish.overrides !== null && <button onClick={resetToMaster} className="tap flex shrink-0 items-center gap-1.5 rounded-[14px] border border-line px-3.5 py-3 text-[12px] font-semibold text-sage hover:border-glacier/40 hover:text-glacier"><IcReset size={14} /> К рецепту</button>}
           <button onClick={onClose} className="tap shrink-0 rounded-[14px] border border-line px-5 py-3 font-display text-[13px] font-bold text-sage hover:border-pine-400 hover:text-cream">Отмена</button>
           <button onClick={save} className="tap grow rounded-[14px] bg-saffron py-3 font-display text-[13px] font-bold text-pine-950 hover:brightness-110">Сохранить состав</button>
@@ -704,7 +704,7 @@ function ShoppingTab({ ev }: { ev: EventPlan }) {
           <div className="flex flex-wrap items-center gap-2">
             {shopping.length > 0 && <span className="text-[11px] font-semibold text-sage">к закупке {toBuy.length} из {shopping.length} · {fmtMoney(toBuySum)}</span>}
             <Segmented options={[{ value: "category", label: "По категориям" }, { value: "place", label: "По месту покупки" }]} value={sortMode} onChange={(mode) => { setSortMode(mode); setGroupFilter("all"); }} />
-            <select aria-label={sortMode === "category" ? "Фильтр по категории" : "Фильтр по месту покупки"} value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)} className={inputCls + " !w-auto max-w-[190px] py-1.5 text-[11px]"}>
+            <select aria-label={sortMode === "category" ? "Фильтр по категории" : "Фильтр по месту покупки"} value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)} className={inputCls + " w-full max-w-[190px] py-1.5 text-[11px] sm:!w-auto"}>
               <option value="all">{sortMode === "category" ? "Все категории" : "Все места покупки"}</option>
               {groupOptions.map((option) => (
                 <option key={option || "__no_place__"} value={option || "__no_place__"}>

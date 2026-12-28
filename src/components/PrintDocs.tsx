@@ -454,7 +454,7 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
             );
           })}
           <div className="mt-3 flex justify-end">
-            <table className="w-[300px] text-[11.5px]">
+            <table className="w-full max-w-[300px] text-[11.5px]">
               <tbody>
                 <tr><td className="py-1" style={{ color: SOFT }}>Блюда по меню</td><td className="py-1 text-right font-semibold tabular-nums">{fmtMoney(sum.foodListTotal)}</td></tr>
                 {sum.dishDiscountSum > 0 && <tr><td className="py-1" style={{ color: "#ef4444" }}>Скидки на блюда</td><td className="py-1 text-right tabular-nums" style={{ color: "#ef4444" }}>−{fmtMoney(sum.dishDiscountSum)}</td></tr>}
@@ -521,7 +521,7 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
         </div>
       )}
       <div className="mt-6 flex justify-end">
-        <div className="w-[300px]">
+        <div className="w-full max-w-[300px]">
           <div className="flex items-baseline justify-between border-t-2 pt-2.5" style={{ borderColor: INK }}>
             <p className="text-[11px] font-bold uppercase tracking-[0.14em]" style={{ color: SOFT }}>Итого к оплате</p>
             <p className="font-display text-[24px]">{fmtMoney(invoiceTotal)}</p>
