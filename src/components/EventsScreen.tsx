@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { EventPlan, EventType, EventTypeInfo } from "../types";
 import { compareProductCategories, eventTypeStyle, isWeighed } from "../types";
 import { useStore } from "../store";
-import { amountLabel, comparePurchasePlaces, daysUntilLabel, eventSummary, fmtDateShort, fmtMoney, isGuestCountUnit, pieceAmountLabel, plural, scaleEventDish, shoppingPieceAmountLabel, todayISO, uid } from "../utils";
-import { DangerConfirm, EmptyState, Field, Modal, Segmented, Stepper, StepperInput, inputCls, useToast } from "./UI";
+import { amountLabel, buildShopping, comparePurchasePlaces, daysUntilLabel, eventSummary, fmtDateShort, fmtMoney, ingredientCost, isGuestCountUnit, pieceAmountLabel, plural, scaleEventDish, shoppingPieceAmountLabel, shoppingStatusAmount, todayISO, uid } from "../utils";
+import { DangerConfirm, EmptyState, Field, Modal, Segmented, ShoppingAmountInput, ShoppingStatusActions, Stepper, StepperInput, inputCls, useToast } from "./UI";
 import { IcCalendar, IcPlus, IcSearch, IcX, IcDoc, IcDownload, IcPrinter } from "./Icons";
 import { MultiShoppingPreview } from "./PrintDocs";
 import type { CombinedShoppingList } from "../types";
@@ -109,7 +109,7 @@ export function EventsScreen({ onOpen }: { onOpen: (id: string) => void }) {
                 <div className="min-w-0 grow">
                   <p className="truncate text-[13.5px] font-semibold text-cream">{list.name}</p>
                   <p className="mt-0.5 text-[11px] text-sage">
-                    {list.eventIds.length} {plural(list.eventIds.length, ["мероприятие", "мероприятия", "мероприятий"])} · {list.items.length} позиций · {list.items.filter((i) => i.bought || i.inStock).length} отмечено
+                    {list.eventIds.length} {plural(list.eventIds.length, ["мероприятие", "мероприятия", "мероприятий"])} · {list.items.length} позиций · {list.items.filter((item) => (item.boughtAmount ?? (item.bought ? item.amount : 0)) + (item.inStockAmount ?? (item.inStock ? item.amount : 0)) > 0).length} отмечено
                   </p>
                 </div>
                 <button
@@ -138,22 +138,12 @@ export function EventsScreen({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingList; onClose: () => void }) {
-  const { state, setShoppingStatus, setPurchasePlace } = useStore();
+  const { state, setCombinedShoppingAmount, setPurchasePlace } = useStore();
   const toast = useToast();
   const [sortMode, setSortMode] = useState<"category" | "place">("category");
   const [groupFilter, setGroupFilter] = useState("all");
   const currentList = state.combinedShoppingLists.find((entry) => entry.id === list.id) ?? list;
 
-  const toggle = (productId: string, field: "bought" | "inStock") => {
-    const item = currentList.items.find((entry) => entry.productId === productId);
-    if (!item) return;
-    const checked = !item[field];
-    const eventIds = item.usedIn.length > 0
-      ? item.usedIn.map((usage) => usage.eventId)
-      : currentList.eventIds;
-    setShoppingStatus(eventIds, productId, field, checked);
-    toast("Отметка обновлена");
-  };
   const updatePlace = (productId: string, place: string) => {
     const item = currentList.items.find((entry) => entry.productId === productId);
     if (!item) return;
@@ -163,9 +153,21 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
     setPurchasePlace(eventIds, productId, place);
   };
   
-  const total = currentList.items.reduce((s, item) => s + item.cost, 0);
-  const boughtCount = currentList.items.filter((i) => i.bought).length;
-  const inStockCount = currentList.items.filter((i) => i.inStock).length;
+  const statusAmount = (item: CombinedShoppingList["items"][number], field: "bought" | "inStock") => {
+    const amount = field === "bought" ? item.boughtAmount : item.inStockAmount;
+    return amount ?? (item[field] ? item.amount : 0);
+  };
+  const remainingAmount = (item: CombinedShoppingList["items"][number]) =>
+    Math.max(0, item.amount - statusAmount(item, "bought") - statusAmount(item, "inStock"));
+  const remainingCost = (item: CombinedShoppingList["items"][number]) => {
+    const product = state.products.find((entry) => entry.id === item.productId) ?? item.customProduct;
+    return product
+      ? ingredientCost({ productId: product.id, amount: remainingAmount(item) }, [product, ...state.products])
+      : 0;
+  };
+  const total = currentList.items.reduce((sum, item) => sum + remainingCost(item), 0);
+  const boughtCount = currentList.items.filter((item) => statusAmount(item, "bought") >= item.amount).length;
+  const inStockCount = currentList.items.filter((item) => statusAmount(item, "inStock") >= item.amount).length;
   const getProduct = (item: CombinedShoppingList["items"][number]) =>
     state.products.find((product) => product.id === item.productId) ?? item.customProduct;
   const groupOptions = sortMode === "category"
@@ -183,8 +185,8 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
       ? compareProductCategories(groupA, groupB, state.productCategories)
       : comparePurchasePlaces(groupA, groupB);
     if (byGroup !== 0) return byGroup;
-    const doneA = a.bought || a.inStock;
-    const doneB = b.bought || b.inStock;
+    const doneA = remainingAmount(a) <= 0;
+    const doneB = remainingAmount(b) <= 0;
     if (doneA !== doneB) return Number(doneA) - Number(doneB);
     return (productA?.name ?? "").localeCompare(productB?.name ?? "", "ru");
   });
@@ -200,7 +202,7 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
       const rows = orderedItems.flatMap((item) => {
         const product = state.products.find((entry) => entry.id === item.productId) ?? item.customProduct;
         if (!product) return [];
-        const status = item.bought ? "Куплено" : item.inStock ? "На складе" : "К закупке";
+        const status = `Куплено: ${amountLabel(statusAmount(item, "bought"), product.unit)}; на складе: ${amountLabel(statusAmount(item, "inStock"), product.unit)}; к закупке: ${amountLabel(remainingAmount(item), product.unit)}`;
         const usedIn = item.usedIn.map((usage) =>
           `${usage.eventName}: ${usage.dishes.map((dish) => dish.recipeName).join(", ")}`,
         ).join("; ");
@@ -209,7 +211,7 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
           product.category,
           isWeighed(product.unit) ? amountLabel(item.amount, product.unit) : shoppingPieceAmountLabel(product, item.amount, item.requiredAmount ?? item.amount),
           `${fmtMoney(product.price)}/${product.unit}`,
-          fmtMoney(item.cost),
+          fmtMoney(remainingCost(item)),
           item.purchasePlace ?? "",
           status,
           usedIn,
@@ -303,7 +305,7 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
               : comparePurchasePlaces(a, b));
             return sortedGroups.map((groupName) => {
               const items = groups.get(groupName)!;
-              const categoryTotal = items.reduce((s, item) => s + item.cost, 0);
+              const categoryTotal = items.reduce((sum, item) => sum + remainingCost(item), 0);
               return (
                 <div key={groupName} className="mt-5">
                   <div className="mb-2 flex items-center gap-2 border-b border-line pb-1">
@@ -317,11 +319,16 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
                       const product = state.products.find((p) => p.id === item.productId) ?? item.customProduct;
                       if (!product) return null;
                       return (
-                        <div key={item.productId} className={`flex flex-wrap items-center gap-2.5 rounded-[12px] border px-3 py-2.5 ${item.bought || item.inStock ? "border-mint/25 bg-mint/5 opacity-80" : "border-line bg-pine-800"}`}>
+                        <div key={item.productId} className={`flex flex-wrap items-center gap-2.5 rounded-[12px] border px-3 py-2.5 ${remainingAmount(item) <= 0 ? "border-mint/25 bg-mint/5 opacity-80" : "border-line bg-pine-800"}`}>
                           <div className="min-w-0 grow">
-                            <p className={`text-[13px] font-semibold ${item.bought || item.inStock ? "text-sage" : "text-cream"}`}>{product.name}</p>
+                            <p className={`text-[13px] font-semibold ${remainingAmount(item) <= 0 ? "text-sage" : "text-cream"}`}>{product.name}</p>
                             <p className="text-[10.5px] text-sage">
-                              {isWeighed(product.unit) ? amountLabel(item.amount, product.unit) : shoppingPieceAmountLabel(product, item.amount, item.requiredAmount ?? item.amount)} · {fmtMoney(item.cost)}
+                              Нужно {isWeighed(product.unit) ? amountLabel(item.amount, product.unit) : shoppingPieceAmountLabel(product, item.amount, item.requiredAmount ?? item.amount)} · к закупке {fmtMoney(remainingCost(item))}
+                            </p>
+                            <p className="text-[10px] text-sage">
+                              Куплено: {amountLabel(statusAmount(item, "bought"), product.unit)}
+                              {" · "}На складе: {amountLabel(statusAmount(item, "inStock"), product.unit)}
+                              {" · "}Осталось: {amountLabel(remainingAmount(item), product.unit)}
                             </p>
                             {item.usedIn.length > 0 && (
                               <div className="mt-1 text-[9px] text-sage">
@@ -347,20 +354,18 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
                             value={item.purchasePlace ?? ""}
                             onChange={(event) => updatePlace(item.productId, event.target.value)}
                             placeholder="Где купить?"
-                            className={inputCls + " w-[130px] max-w-[42vw] py-1.5 text-[11px] sm:w-[180px] sm:text-[12px]"}
+                            className={inputCls + " w-full min-w-0 flex-1 py-1.5 text-[11px] sm:w-48 sm:flex-none sm:text-[12px]"}
                           />
-                          <button
-                            onClick={() => toggle(item.productId, "inStock")}
-                            className={`tap rounded-full border px-2.5 py-1 text-[10px] font-bold transition-colors ${item.inStock ? "border-glacier/50 bg-glacier/15 text-glacier" : "border-line text-sage hover:text-glacier"}`}
-                          >
-                            на складе
-                          </button>
-                          <button
-                            onClick={() => toggle(item.productId, "bought")}
-                            className={`tap rounded-full border px-2.5 py-1 text-[10px] font-bold transition-colors ${item.bought ? "border-mint/50 bg-mint/15 text-mint" : "border-line text-sage hover:text-mint"}`}
-                          >
-                            куплено
-                          </button>
+                          <div className="grid w-full grid-cols-2 gap-2">
+                            <ShoppingAmountInput label="Куплено" product={product} value={statusAmount(item, "bought")} max={Math.max(0, item.amount - statusAmount(item, "inStock"))} onChange={(amount) => setCombinedShoppingAmount(currentList.id, item.productId, "bought", amount)} />
+                            <ShoppingAmountInput label="На складе" product={product} value={statusAmount(item, "inStock")} max={Math.max(0, item.amount - statusAmount(item, "bought"))} onChange={(amount) => setCombinedShoppingAmount(currentList.id, item.productId, "inStock", amount)} />
+                            <ShoppingStatusActions
+                              requiredAmount={item.amount}
+                              boughtAmount={statusAmount(item, "bought")}
+                              inStockAmount={statusAmount(item, "inStock")}
+                              onChange={(field, amount) => setCombinedShoppingAmount(currentList.id, item.productId, field, amount)}
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -395,10 +400,10 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
                       {isWeighed(product.unit) ? amountLabel(item.amount, product.unit) : shoppingPieceAmountLabel(product, item.amount, item.requiredAmount ?? item.amount)}
                     </td>
                     <td className="border-b p-2" style={{ borderColor: "#e0d5c8" }}>{fmtMoney(product.price)}/{product.unit}</td>
-                    <td className="border-b p-2" style={{ borderColor: "#e0d5c8" }}>{fmtMoney(item.cost)}</td>
+                    <td className="border-b p-2" style={{ borderColor: "#e0d5c8" }}>{fmtMoney(remainingCost(item))}</td>
                     <td className="border-b p-2" style={{ borderColor: "#e0d5c8" }}>{item.purchasePlace || "—"}</td>
                     <td className="border-b p-2" style={{ borderColor: "#e0d5c8" }}>
-                      {item.bought ? "Куплено" : item.inStock ? "На складе" : "К закупке"}
+                      Куплено: {amountLabel(statusAmount(item, "bought"), product.unit)}; на складе: {amountLabel(statusAmount(item, "inStock"), product.unit)}; осталось: {amountLabel(remainingAmount(item), product.unit)}
                     </td>
                     <td className="border-b p-2" style={{ borderColor: "#e0d5c8" }}>
                       {item.usedIn.length > 0 ? item.usedIn.map((usage) => (

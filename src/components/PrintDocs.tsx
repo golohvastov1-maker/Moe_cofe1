@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 import type { CombinedShoppingList, DocKind, EventPlan } from "../types";
 import { CHEF_ORDER, MENU_ORDER, SERVING_LABEL, amountUnitLabel, catStyle, compareProductCategories, eventTypeStyle, isPieceUnit, isWeighed, orderedRecipeCategories, recipeCalculationUnit, recipePriceUnitLabel } from "../types";
 import { useStore } from "../store";
-import { amountLabel, buildCombinedShoppingList, buildMultiShopping, buildShopping, comparePurchasePlaces, eventSummary, fmtDateLong, fmtMoney, fmtNum, pieceAmountLabel, plural, productPackageContentLabel, recipeCalculationCountLabel, recipeFinalPerPortion, recipeQuantityCountLabel, recipeTotalWeight, roundedPieceAmountLabel, shoppingPieceAmountLabel, todayISO } from "../utils";
+import { amountLabel, buildCombinedShoppingList, buildMultiShopping, buildShopping, comparePurchasePlaces, eventSummary, fmtDateLong, fmtMoney, fmtNum, ingredientCost, pieceAmountLabel, plural, productPackageContentLabel, recipeCalculationCountLabel, recipeFinalPerPortion, recipeQuantityCountLabel, recipeTotalWeight, roundedPieceAmountLabel, shoppingPieceAmountLabel, shoppingStatusAmount, todayISO } from "../utils";
 import { IcDownload, IcPrinter, IcX } from "./Icons";
-import { ServingBadge, inputCls, useToast } from "./UI";
+import { ServingBadge, ShoppingAmountInput, ShoppingStatusActions, inputCls, useToast } from "./UI";
 
 const INK = "#3d3530";
 const SOFT = "#8a7f75";
@@ -32,6 +32,9 @@ function DocHeader({ note }: { note: string }) {
 function ChefDoc({ ev }: { ev: EventPlan }) {
   const { state } = useStore();
   const sum = eventSummary(ev, state.recipes, state.products, state.eventTypes);
+  const clientDishes = (ev.clientItems ?? []).filter((item) => item.kind === "dish");
+  const clientIngredients = buildShopping(ev, state.recipes, state.products, state.productCategories)
+    .filter((row) => (row.clientAmount ?? 0) > 0);
   const totalRows = sum.dishes.reduce((s, d) => s + d.rows.length, 0);
   const guestPortions = sum.dishes.reduce((total, dish) => total + (dish.recipe.calculateByTable ? 0 : dish.dish.portions), 0);
   const tablePortions = sum.dishes.reduce((total, dish) => total + (dish.recipe.calculateByTable ? dish.dish.portions : 0), 0);
@@ -49,13 +52,25 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
           {tablePortions > 0 && ` · ${tablePortions} ${plural(tablePortions, ["стол", "стола", "столов"])}`}
         </p>
       </div>
-      {orderedRecipeCategories(state.categories, sum.dishes.map((dish) => dish.recipe.category), CHEF_ORDER).map((cat) => {
+      {orderedRecipeCategories(state.categories, [
+        ...sum.dishes.map((dish) => dish.recipe.category),
+        ...clientDishes.map((item) => item.category ?? "Прочие"),
+      ], CHEF_ORDER).map((cat) => {
         const group = sum.dishes.filter((d) => d.recipe.category === cat);
-        if (group.length === 0) return null;
+        const clientGroup = clientDishes.filter((item) => (item.category ?? "Прочие") === cat);
+        if (group.length === 0 && clientGroup.length === 0) return null;
         return (
           <div key={cat} className="mt-7">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em]" style={{ color: GOLD }}>{cat}</p>
-            {group.map((d) => (
+            {group.map((d) => d.dish.clientProvided ? (
+              <div key={d.recipe.id} className="mt-3 border-b py-2" style={{ borderColor: RULE }}>
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="font-display text-[14px]">{d.recipe.name} <span className="text-[10px] font-bold uppercase" style={{ color: "#168b85" }}>привозит/готовит клиент</span></p>
+                  <p className="shrink-0 text-[11.5px]" style={{ color: SOFT }}>{recipeQuantityCountLabel(d.recipe, d.dish.portions)}</p>
+                </div>
+                {d.dish.comment && <p className="mt-1 text-[10.5px] italic" style={{ color: SOFT }}>Комментарий: {d.dish.comment}</p>}
+              </div>
+            ) : (
               <div key={d.recipe.id} className="mt-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <p className="flex flex-wrap items-center gap-2 font-display text-[14px]">
@@ -92,7 +107,7 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
                       const displayAmount = d.recipe.serving === "shared" && !d.recipe.calculateByTable ? row.amount : perPerson;
                       return (
                         <tr key={p.id} style={{ background: idx % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
-                          <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{p.name}</td>
+                          <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{p.name}{row.clientProvided && <span className="ml-2 text-[9px] font-bold uppercase" style={{ color: "#168b85" }}>клиент</span>}</td>
                           {d.recipe.serving === "shared" && !d.recipe.calculateByTable && (
                             <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>
                               {row.toTaste ? "По вкусу" : isWeighed(p.unit) ? amountLabel(perPerson, p.unit) : roundedPieceAmountLabel(p, perPerson)}
@@ -116,24 +131,55 @@ function ChefDoc({ ev }: { ev: EventPlan }) {
                 )}
               </div>
             ))}
+            {clientGroup.map((item) => (
+              <div key={item.id} className="mt-3 border-b py-2" style={{ borderColor: RULE }}>
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="font-display text-[14px]">{item.name} <span className="text-[10px] font-bold uppercase" style={{ color: "#168b85" }}>привозит/готовит клиент</span></p>
+                  <p className="shrink-0 text-[11.5px]" style={{ color: SOFT }}>{item.amount} {item.unit}</p>
+                </div>
+                {item.note && <p className="mt-1 text-[10.5px] italic" style={{ color: SOFT }}>Комментарий: {item.note}</p>}
+              </div>
+            ))}
           </div>
         );
       })}
       <p className="mt-8 text-[10.5px]" style={{ color: SOFT }}>Позиций в работе: {totalRows} · гостей: {ev.guests}</p>
+      {(clientIngredients.length > 0 || (ev.clientItems ?? []).some((item) => item.kind !== "dish")) && (
+        <div className="mt-6">
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em]" style={{ color: GOLD }}>Продукты привозит клиент</p>
+          <table className="mt-2 w-full border-collapse text-[11.5px]"><tbody>
+            {[...(ev.clientItems ?? []).filter((item) => item.kind !== "dish").map((item) => ({ name: item.name, amount: `${item.amount} ${item.unit}`, note: item.note ?? "" })),
+              ...clientIngredients.map((row) => ({ name: row.product.name, amount: `${isWeighed(row.product.unit) ? amountLabel(row.clientAmount ?? 0, row.product.unit) : pieceAmountLabel(row.product, row.clientAmount ?? 0)}`, note: row.clientNotes ?? "" })),
+            ].map((item, index) => (
+              <tr key={`${item.name}-${index}`} style={{ background: index % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
+                <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{item.name}</td>
+                <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{item.amount}</td>
+                <td className="border-b py-1.5 text-right" style={{ borderColor: RULE }}>{item.note}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        </div>
+      )}
     </div>
   );
 }
 
 function ShoppingDoc({ ev, sortMode }: { ev: EventPlan; sortMode: "category" | "place" }) {
-  const { state, setShoppingStatus } = useStore();
+  const { state, setShoppingAmount } = useStore();
   const rows = buildShopping(ev, state.recipes, state.products, state.productCategories);
-  const bought = ev.bought ?? [];
-  const inStock = ev.inStock ?? [];
-  const toggle = (pid: string, kind: "bought" | "stock") => {
-    const field = kind === "bought" ? "bought" : "inStock";
-    setShoppingStatus([ev.id], pid, field, !ev[field]?.includes(pid));
+  const getStatus = (productId: string, limit: number) => ({
+    bought: shoppingStatusAmount(ev, productId, "bought", limit),
+    inStock: shoppingStatusAmount(ev, productId, "inStock", limit),
+  });
+  const remainingAmount = (productId: string, limit: number) => {
+    const status = getStatus(productId, limit);
+    return Math.max(0, limit - status.bought - status.inStock);
   };
-  const total = rows.reduce((s, r) => s + r.cost, 0);
+  const remainingCost = (row: (typeof rows)[number]) => ingredientCost({
+    productId: row.product.id,
+    amount: remainingAmount(row.product.id, row.amount),
+  }, [row.product, ...state.products]);
+  const total = rows.reduce((sum, row) => sum + remainingCost(row), 0);
   return (
     <div className="px-10 py-12" style={{ background: "#fefdfb" }}>
       <DocHeader note="складская ведомость" />
@@ -142,7 +188,7 @@ function ShoppingDoc({ ev, sortMode }: { ev: EventPlan; sortMode: "category" | "
           <h1 className="font-display text-[24px] leading-tight">Сводный список закупок</h1>
           <p className="mt-1 text-[12.5px]" style={{ color: SOFT }}>{ev.name} · {fmtDateLong(ev.date)} · {ev.guests} {plural(ev.guests, ["гость", "гостя", "гостей"])} · {ev.tablesCount} {plural(ev.tablesCount, ["стол", "стола", "столов"])}</p>
         </div>
-        <p className="shrink-0 text-right text-[11.5px]" style={{ color: SOFT }}>куплено {bought.length} · на складе {inStock.length} · всего {rows.length}</p>
+        <p className="shrink-0 text-right text-[11.5px]" style={{ color: SOFT }}>куплено {rows.filter((row) => getStatus(row.product.id, row.amount).bought >= row.amount).length} · на складе {rows.filter((row) => getStatus(row.product.id, row.amount).inStock >= row.amount).length} · всего {rows.length}</p>
       </div>
       {(() => {
         const groups = new Map<string, typeof rows>();
@@ -158,8 +204,10 @@ function ShoppingDoc({ ev, sortMode }: { ev: EventPlan; sortMode: "category" | "
           : comparePurchasePlaces(a, b));
         return sortedGroups.map((groupName) => {
           const items = groups.get(groupName)!;
-          const categoryTotal = items.reduce((s, r) => s + r.cost, 0);
-          const categoryToBuy = items.filter((r) => !bought.includes(r.product.id) && !inStock.includes(r.product.id));
+          const categoryToBuy = items.filter((row) => {
+            return remainingAmount(row.product.id, row.amount) > 0;
+          });
+          const categoryTotal = categoryToBuy.reduce((sum, row) => sum + remainingCost(row), 0);
           return (
             <div key={groupName} className="mt-5">
               <div className="mb-2 flex items-center gap-2 border-b-2 pb-1" style={{ borderColor: GOLD }}>
@@ -182,15 +230,16 @@ function ShoppingDoc({ ev, sortMode }: { ev: EventPlan; sortMode: "category" | "
                 </thead>
                 <tbody>
                   {items.map((r, idx) => {
-                    const isBought = bought.includes(r.product.id);
-                    const isStock = inStock.includes(r.product.id);
-                    const done = isBought || isStock;
+                    const status = getStatus(r.product.id, r.amount);
+                    const done = status.bought + status.inStock >= r.amount;
+                    const remaining = remainingAmount(r.product.id, r.amount);
                     return (
                       <tr key={r.product.id} style={{ opacity: done ? 0.55 : 1, background: idx % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
                         <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>
                           <span style={{ textDecoration: done ? "line-through" : "none" }}>{r.product.name}</span>
-                          {isStock && <span className="ml-2 text-[9px] font-bold uppercase" style={{ color: "#3b82f6" }}>есть на складе</span>}
-                          {isBought && <span className="ml-2 text-[9px] font-bold uppercase" style={{ color: "#22c55e" }}>куплено</span>}
+                          {status.inStock > 0 && <span className="ml-2 text-[9px] font-bold uppercase" style={{ color: "#3b82f6" }}>на складе {amountLabel(status.inStock, r.product.unit)}</span>}
+                          {status.bought > 0 && <span className="ml-2 text-[9px] font-bold uppercase" style={{ color: "#22c55e" }}>куплено {amountLabel(status.bought, r.product.unit)}</span>}
+                          <span className="ml-2 text-[9px]" style={{ color: SOFT }}>осталось {amountLabel(remaining, r.product.unit)}</span>
                           {(r.clientAmount ?? 0) > 0 && (
                             <div className="mt-1 text-[9px]" style={{ color: "#0891b2" }}>
                               <span className="font-bold">Клиент: </span>
@@ -211,12 +260,18 @@ function ShoppingDoc({ ev, sortMode }: { ev: EventPlan; sortMode: "category" | "
                             : "—"}
                         </td>
                         <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{fmtMoney(r.product.price)}/{r.product.unit}</td>
-                        <td className="border-b py-1.5 pr-3 text-right tabular-nums" style={{ borderColor: RULE }}>{fmtMoney(r.cost)}</td>
+                        <td className="border-b py-1.5 pr-3 text-right tabular-nums" style={{ borderColor: RULE }}>{fmtMoney(remainingCost(r))}</td>
                         <td className="no-print border-b py-1.5 text-right" style={{ borderColor: RULE }}>
-                          <span className="inline-flex gap-1">
-                            <button onClick={() => toggle(r.product.id, "bought")} className={`tap rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide transition-colors ${isBought ? "" : "opacity-45"}`} style={isBought ? { borderColor: "#22c55e", background: "rgba(34,197,94,0.12)", color: "#22c55e" } : { borderColor: RULE, color: SOFT }}>куплено</button>
-                            <button onClick={() => toggle(r.product.id, "stock")} className={`tap rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide transition-colors ${isStock ? "" : "opacity-45"}`} style={isStock ? { borderColor: "#3b82f6", background: "rgba(59,130,246,0.12)", color: "#3b82f6" } : { borderColor: RULE, color: SOFT }}>на складе</button>
-                          </span>
+                          <div className="flex w-[min(100%,220px)] min-w-[150px] flex-col gap-1">
+                            <ShoppingAmountInput label="Куплено" product={r.product} value={status.bought} max={Math.max(0, r.amount - status.inStock)} onChange={(amount) => setShoppingAmount([ev.id], r.product.id, "bought", amount)} />
+                            <ShoppingAmountInput label="На складе" product={r.product} value={status.inStock} max={Math.max(0, r.amount - status.bought)} onChange={(amount) => setShoppingAmount([ev.id], r.product.id, "inStock", amount)} />
+                            <ShoppingStatusActions
+                              requiredAmount={r.amount}
+                              boughtAmount={status.bought}
+                              inStockAmount={status.inStock}
+                              onChange={(field, amount) => setShoppingAmount([ev.id], r.product.id, field, amount)}
+                            />
+                          </div>
                         </td>
                       </tr>
                     );
@@ -346,7 +401,7 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
               <table className="mt-2 w-full border-collapse text-[11.5px]"><tbody>
                 {ev.clientItems!.map((item, index) => (
                   <tr key={item.id} style={{ background: index % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
-                    <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{item.name}</td>
+                    <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{item.name}{item.kind === "dish" && item.category && <span className="ml-2 text-[9px]" style={{ color: SOFT }}>{item.category}</span>}</td>
                     <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{item.amount} {item.unit}</td>
                     <td className="border-b py-1.5 text-right" style={{ borderColor: RULE }}>{item.note ?? ""}</td>
                   </tr>
@@ -456,7 +511,7 @@ function InvoiceDoc({ ev, showPrices }: { ev: EventPlan; showPrices: boolean }) 
             <tbody>
               {ev.clientItems!.map((item, idx) => (
                 <tr key={item.id} style={{ background: idx % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
-                  <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{item.name}</td>
+                  <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>{item.name}{item.kind === "dish" && item.category && <span className="ml-2 text-[9px]" style={{ color: SOFT }}>{item.category}</span>}</td>
                   <td className="border-b py-1.5 pr-2 text-right tabular-nums" style={{ borderColor: RULE }}>{item.amount} {item.unit}</td>
                   <td className="border-b py-1.5 text-right" style={{ borderColor: RULE }}>{item.note ?? ""}</td>
                 </tr>
@@ -526,23 +581,37 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
       wsData.push([event.name, fmtDateLong(event.date), `${event.guests} гостей`]);
       wsData.push([]);
       
-      orderedRecipeCategories(state.categories, chefSummary.dishes.map((dish) => dish.recipe.category), CHEF_ORDER).forEach((cat) => {
+      const chefClientDishes = (event.clientItems ?? []).filter((item) => item.kind === "dish");
+      orderedRecipeCategories(state.categories, [
+        ...chefSummary.dishes.map((dish) => dish.recipe.category),
+        ...chefClientDishes.map((item) => item.category ?? "Прочие"),
+      ], CHEF_ORDER).forEach((cat) => {
         const group = chefSummary.dishes.filter((d) => d.recipe.category === cat);
-        if (group.length === 0) return;
+        const clientGroup = chefClientDishes.filter((item) => (item.category ?? "Прочие") === cat);
+        if (group.length === 0 && clientGroup.length === 0) return;
         
         wsData.push([cat]);
         group.forEach((d) => {
-          wsData.push([d.recipe.name, recipeQuantityCountLabel(d.recipe, d.dish.portions)]);
+          wsData.push([
+            d.recipe.name,
+            recipeQuantityCountLabel(d.recipe, d.dish.portions),
+            d.dish.clientProvided ? "Привозит/готовит клиент" : "",
+            d.dish.clientProvided ? d.dish.comment ?? "" : "",
+          ]);
+          if (d.dish.clientProvided) {
+            wsData.push([]);
+            return;
+          }
           d.rows.forEach((row) => {
             const p = state.products.find((x) => x.id === row.productId);
             if (p) {
               if (row.toTaste) {
-                wsData.push(["", p.name, "По вкусу"]);
+                wsData.push(["", p.name, "По вкусу", row.clientProvided ? "Привозит клиент" : ""]);
                 return;
               }
               const perPerson = row.amount / d.recipe.portions;
               const total = perPerson * d.dish.portions;
-              wsData.push(["", p.name, isWeighed(p.unit) ? amountLabel(total, p.unit) : roundedPieceAmountLabel(p, total)]);
+              wsData.push(["", p.name, isWeighed(p.unit) ? amountLabel(total, p.unit) : roundedPieceAmountLabel(p, total), row.clientProvided ? "Привозит клиент" : ""]);
             }
           });
           if (d.dish.comment) {
@@ -550,7 +619,23 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
           }
           wsData.push([]);
         });
+        clientGroup.forEach((item) => {
+          wsData.push([item.name, `${item.amount} ${item.unit}`, "Привозит/готовит клиент", item.note ?? ""]);
+        });
       });
+      const clientIngredients = buildShopping(event, state.recipes, state.products, state.productCategories)
+        .filter((row) => (row.clientAmount ?? 0) > 0);
+      const standaloneClientItems = (event.clientItems ?? []).filter((item) => item.kind !== "dish");
+      if (standaloneClientItems.length + clientIngredients.length > 0) {
+        wsData.push(["Продукты привозит клиент"]);
+        wsData.push(["Наименование", "Количество", "Комментарий"]);
+        standaloneClientItems.forEach((item) => wsData.push([item.name, `${item.amount} ${item.unit}`, item.note ?? ""]));
+        clientIngredients.forEach((row) => wsData.push([
+          row.product.name,
+          isWeighed(row.product.unit) ? amountLabel(row.clientAmount ?? 0, row.product.unit) : pieceAmountLabel(row.product, row.clientAmount ?? 0),
+          row.clientNotes ?? "",
+        ]));
+      }
     } else if (kind === "shopping") {
       const rows = buildShopping(event, state.recipes, state.products, state.productCategories).sort((a, b) =>
         sortMode === "place"
@@ -613,7 +698,7 @@ export function EventDocPreview({ kind, event, sortMode = "category", onClose }:
         if (event.clientItems?.length) {
           wsData.push(["Привозит/готовит клиент"]);
           wsData.push(["Наименование", "Количество", "Комментарий"]);
-          event.clientItems.forEach((item) => wsData.push([item.name, `${item.amount} ${item.unit}`, item.note ?? ""]));
+          event.clientItems.forEach((item) => wsData.push([item.name, item.kind === "dish" ? `${item.category ?? ""} · ${item.amount} ${item.unit}` : `${item.amount} ${item.unit}`, item.note ?? ""]));
         }
       } else {
       
@@ -719,7 +804,7 @@ export function MultiShoppingPreview({ events, onClose }: { events: EventPlan[];
       [list.name],
       [`Объединено ${events.length} ${plural(events.length, ["мероприятие", "мероприятия", "мероприятий"])}`],
       [],
-      ["Продукт", "Категория", "Всего нужно", "Цена/ед.", "Сумма", "Использование"]
+      ["Продукт", "Категория", "Всего нужно", "Цена/ед.", "Сумма к закупке", "Статус", "Использование"]
     ];
     
     list.items.forEach((item) => {
@@ -733,20 +818,30 @@ export function MultiShoppingPreview({ events, onClose }: { events: EventPlan[];
         }).join(", ");
         return `${u.eventName} (${dishesList})`;
       }).join("; ");
+      const bought = item.boughtAmount ?? (item.bought ? item.amount : 0);
+      const inStock = item.inStockAmount ?? (item.inStock ? item.amount : 0);
+      const remaining = Math.max(0, item.amount - bought - inStock);
       
       wsData.push([
         product.name,
         product.category,
         isWeighed(product.unit) ? amountLabel(item.amount, product.unit) : shoppingPieceAmountLabel(product, item.amount, item.requiredAmount ?? item.amount),
         `${fmtMoney(product.price)}/${product.unit}`,
-        fmtMoney(item.cost),
+        fmtMoney(ingredientCost({ productId: product.id, amount: remaining }, [product, ...state.products])),
+        `Куплено: ${amountLabel(bought, product.unit)}; на складе: ${amountLabel(inStock, product.unit)}; осталось: ${amountLabel(remaining, product.unit)}`,
         usageList
       ]);
     });
     
-    const total = list.items.reduce((s, item) => s + item.cost, 0);
+    const total = list.items.reduce((sum, item) => {
+      const product = state.products.find((p) => p.id === item.productId) ?? item.customProduct;
+      if (!product) return sum;
+      const bought = item.boughtAmount ?? (item.bought ? item.amount : 0);
+      const inStock = item.inStockAmount ?? (item.inStock ? item.amount : 0);
+      return sum + ingredientCost({ productId: product.id, amount: Math.max(0, item.amount - bought - inStock) }, [product, ...state.products]);
+    }, 0);
     wsData.push([]);
-    wsData.push(["", "", "", "", "ИТОГО:", fmtMoney(total)]);
+    wsData.push(["", "", "", "", "", "ИТОГО:", fmtMoney(total)]);
     
     const ws = XLSX.utils.aoa_to_sheet(wsData);
     const wb = XLSX.utils.book_new();
@@ -806,7 +901,17 @@ export function MultiShoppingPreview({ events, onClose }: { events: EventPlan[];
 
 function CombinedShoppingDoc({ list }: { list: CombinedShoppingList }) {
   const { state } = useStore();
-  const total = list.items.reduce((s, item) => s + item.cost, 0);
+  const statusAmount = (item: CombinedShoppingList["items"][number], field: "bought" | "inStock") => {
+    const amount = field === "bought" ? item.boughtAmount : item.inStockAmount;
+    return amount ?? (item[field] ? item.amount : 0);
+  };
+  const remainingAmount = (item: CombinedShoppingList["items"][number]) =>
+    Math.max(0, item.amount - statusAmount(item, "bought") - statusAmount(item, "inStock"));
+  const remainingCost = (item: CombinedShoppingList["items"][number]) => {
+    const product = state.products.find((entry) => entry.id === item.productId) ?? item.customProduct;
+    return product ? ingredientCost({ productId: product.id, amount: remainingAmount(item) }, [product, ...state.products]) : 0;
+  };
+  const total = list.items.reduce((sum, item) => sum + remainingCost(item), 0);
   
   return (
     <div className="px-10 py-12" style={{ background: "#fefdfb" }}>
@@ -833,7 +938,7 @@ function CombinedShoppingDoc({ list }: { list: CombinedShoppingList }) {
         });
         return sortedCategories.map((category) => {
           const items = byCategory.get(category)!;
-          const categoryTotal = items.reduce((s, item) => s + item.cost, 0);
+          const categoryTotal = items.reduce((sum, item) => sum + remainingCost(item), 0);
           return (
             <div key={category} className="mt-5">
               <div className="mb-2 flex items-center gap-2 border-b-2 pb-1" style={{ borderColor: GOLD }}>
@@ -859,6 +964,9 @@ function CombinedShoppingDoc({ list }: { list: CombinedShoppingList }) {
                       <tr key={item.productId} style={{ background: idx % 2 === 0 ? "#fefdfb" : "#faf6f0" }}>
                         <td className="border-b py-1.5 pr-2" style={{ borderColor: RULE }}>
                           {product.name}
+                          <div className="mt-1 text-[9px]" style={{ color: SOFT }}>
+                            Куплено: {amountLabel(statusAmount(item, "bought"), product.unit)} · на складе: {amountLabel(statusAmount(item, "inStock"), product.unit)} · осталось: {amountLabel(remainingAmount(item), product.unit)}
+                          </div>
                           <div className="mt-1 text-[9px] leading-relaxed" style={{ color: SOFT }}>
                             {item.usedIn.map((u, i) => {
                               const dishesList = u.dishes.map((d) => {
@@ -880,7 +988,7 @@ function CombinedShoppingDoc({ list }: { list: CombinedShoppingList }) {
                           {fmtMoney(product.price)}/{product.unit}
                         </td>
                         <td className="border-b py-1.5 pr-3 text-right tabular-nums" style={{ borderColor: RULE }}>
-                          {fmtMoney(item.cost)}
+                          {fmtMoney(remainingCost(item))}
                         </td>
                       </tr>
                     );

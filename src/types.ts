@@ -208,6 +208,7 @@ export interface EventDish {
   quantityBasis?: { count: number; portions: number };
   discount: number;
   overrides: IngredientRow[] | null;
+  clientProvided?: boolean;
   comment?: string;
 }
 
@@ -235,6 +236,8 @@ export interface ClientItem {
   name: string;
   amount: number;
   unit: string;
+  kind?: "product" | "dish";
+  category?: Category;
   note?: string;
 }
 
@@ -253,6 +256,8 @@ export interface EventPlan {
   clientItems: ClientItem[];
   bought: string[];
   inStock: string[];
+  boughtAmounts?: Record<string, number>;
+  inStockAmounts?: Record<string, number>;
   purchasePlaces?: Record<string, string>;
   comment?: string;
 }
@@ -272,6 +277,8 @@ export interface CombinedShoppingItem {
   amount: number;
   requiredAmount?: number;
   cost: number;
+  boughtAmount?: number;
+  inStockAmount?: number;
   bought: boolean;
   inStock: boolean;
   purchasePlace?: string;

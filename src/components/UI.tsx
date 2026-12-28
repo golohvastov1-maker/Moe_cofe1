@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { formatPackageContent, productPackageContent } from "../utils";
-import type { ServingStyle } from "../types";
+import { formatPackageContent, parseNum, productPackageContent, round2 } from "../utils";
+import type { Product, ServingStyle } from "../types";
+import { isWeighed } from "../types";
 import { IcCheck, IcMinus, IcPlate, IcPlus, IcTable, IcTrash, IcX } from "./Icons";
 
 export const inputCls = "w-full rounded-[12px] border border-line bg-pine-800 px-3.5 py-2.5 text-[16px] md:text-[13.5px] outline-none transition-colors focus:border-saffron/60";
@@ -230,6 +231,7 @@ export function AmountEditor({ product, value, onChange }: { product: import("..
       // Для штучных продуктов: если значение < 1, показываем в граммах
       return value < 1;
     }
+
     return false;
   };
   
@@ -334,6 +336,93 @@ export function AmountEditor({ product, value, onChange }: { product: import("..
       {canSwap && !gramsMode && content && <span className="text-[10px] text-sage">= {formatPackageContent(value * content.amount, content.unit)}</span>}
       {weighed && !gramsMode && value < 1000 && <span className="text-[10px] text-sage">= {value} г</span>}
       {weighed && gramsMode && value >= 1000 && <span className="text-[10px] text-sage">= {(value / 1000).toFixed(2)} {product.unit}</span>}
+    </div>
+  );
+}
+
+export function ShoppingAmountInput({ label, product, value, max, onChange }: {
+  label: string;
+  product: Product;
+  value: number;
+  max: number;
+  onChange: (amount: number) => void;
+}) {
+  const multiplier = isWeighed(product.unit) ? 1000 : 1;
+  const formatValue = (amount: number) => new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: isWeighed(product.unit) ? 3 : 0,
+  }).format(amount / multiplier);
+  const [draft, setDraft] = useState(formatValue(value));
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setDraft(formatValue(value));
+  }, [value, product.unit]);
+  const commit = () => {
+    const entered = parseNum(draft);
+    const normalized = Math.min(max, Math.max(0, isWeighed(product.unit) ? round2(entered * multiplier) : Math.floor(entered)));
+    editing.current = false;
+    setDraft(formatValue(normalized));
+    onChange(normalized);
+  };
+  return (
+    <label className="flex min-w-0 items-center gap-2 rounded-[10px] border border-line bg-pine-850 px-2 py-1.5">
+      <span className="shrink-0 text-[10px] font-semibold text-sage">{label}</span>
+      <span className="flex min-w-0 items-center gap-1">
+        <input
+          aria-label={`${label}: ${product.name}`}
+          type="text"
+          inputMode="decimal"
+          value={draft}
+          onFocus={() => { editing.current = true; }}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          className="w-full min-w-0 bg-transparent text-right text-[13px] font-semibold text-cream outline-none"
+        />
+        <span className="shrink-0 text-[10px] text-sage">{product.unit}</span>
+      </span>
+    </label>
+  );
+}
+
+export function ShoppingStatusActions({ requiredAmount, boughtAmount, inStockAmount, onChange }: {
+  requiredAmount: number;
+  boughtAmount: number;
+  inStockAmount: number;
+  onChange: (field: "bought" | "inStock", amount: number) => void;
+}) {
+  const complete = requiredAmount > 0 && boughtAmount + inStockAmount >= requiredAmount - 1e-9;
+  const actions = [
+    {
+      field: "bought" as const,
+      label: complete ? "Отменить покупку" : "Отметить всё купленным",
+      amount: complete ? 0 : Math.max(0, requiredAmount - inStockAmount),
+      current: boughtAmount,
+      className: complete
+        ? "border-coral/35 text-coral hover:border-coral/60 hover:bg-coral/10"
+        : "border-mint/35 text-mint hover:border-mint/60 hover:bg-mint/10",
+    },
+    {
+      field: "inStock" as const,
+      label: complete ? "Отменить наличие на складе" : "Всё есть на складе",
+      amount: complete ? 0 : Math.max(0, requiredAmount - boughtAmount),
+      current: inStockAmount,
+      className: complete
+        ? "border-coral/35 text-coral hover:border-coral/60 hover:bg-coral/10"
+        : "border-glacier/35 text-glacier hover:border-glacier/60 hover:bg-glacier/10",
+    },
+  ];
+  return (
+    <div className="col-span-2 grid min-w-0 grid-cols-2 gap-2">
+      {actions.map((action) => (
+        <button
+          key={action.field}
+          type="button"
+          onClick={() => onChange(action.field, action.amount)}
+          disabled={complete ? action.current <= 0 : action.current >= action.amount}
+          className={`tap min-w-0 rounded-[9px] border px-2 py-2 text-[9px] font-bold transition-colors sm:text-[10px] ${action.className} disabled:cursor-not-allowed disabled:opacity-40`}
+        >
+          {action.label}
+        </button>
+      ))}
     </div>
   );
 }

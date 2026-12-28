@@ -18,11 +18,22 @@ import { DEFAULT_EVENT_TYPES, PRODUCT_CATEGORIES, isWeighed } from "./types";
 import { seedState } from "./data";
 import { getRemoteSyncEnabled, loadRemoteSnapshot, saveRemoteSnapshot } from "./sync";
 import type { PriceRowInput } from "./utils";
-import { ceilPurchaseAmount, ingredientCost, round2, todayISO, uid } from "./utils";
+import { buildShopping, ceilPurchaseAmount, getAdditionalShoppingProduct, ingredientCost, round2, shoppingStatusAmount, todayISO, uid } from "./utils";
 
 const KEY = "moe-cafe-v8";
 const LEGACY_KEY = "moe-cafe-v7";
+const SYNC_BASELINE_KEY = "moe-cafe-v8-synced";
 export type SyncStatus = "local" | "connecting" | "synced" | "syncing" | "error";
+
+function readSyncBaseline(): AppState | null {
+  try {
+    const raw = localStorage.getItem(SYNC_BASELINE_KEY);
+    if (raw) return normalize(JSON.parse(raw) as Partial<AppState>);
+  } catch (error) {
+    console.error("Не удалось загрузить последнюю синхронизированную копию.", error);
+  }
+  return null;
+}
 
 function readLocal(): AppState {
   for (const key of [KEY, LEGACY_KEY]) {
@@ -75,64 +86,153 @@ function normalize(raw: Partial<AppState>): AppState {
     : eventTypes
         .filter((eventType) => (eventType.menuRecipeIds ?? []).length > 0)
         .map((eventType) => ({ id: `legacy-event-menu:${eventType.name}`, name: eventType.name, recipeIds: [...(eventType.menuRecipeIds ?? [])] }));
+  const recipes = Array.isArray(raw.recipes)
+    ? raw.recipes.map((r) => ({
+        ...r,
+        techNote: r.techNote ?? "",
+        serving: r.serving ?? "per-person",
+        calculateByTable: r.calculateByTable ?? false,
+        markupMode: r.markupMode ?? "percent",
+        markupValue: r.markupValue ?? (r as { markup?: number }).markup ?? 0,
+        hideFromPriceList: r.hideFromPriceList ?? false,
+      }))
+    : base.recipes;
+  const events = Array.isArray(raw.events)
+    ? raw.events.map((e) => {
+        const defaultGuestsPerTable = eventTypes.find((eventType) => eventType.name === e.type)?.defaultGuestsPerTable
+          ?? (e.type === "Торжество" ? 6 : 8);
+        return {
+          ...e,
+          discount: e.discount ?? 0,
+          guestsPerTable: e.guestsPerTable ?? defaultGuestsPerTable,
+          tablesCount: e.tablesCount ?? Math.ceil((e.guests ?? 0) / defaultGuestsPerTable),
+          clientItems: e.clientItems ?? [],
+          additionalShoppingItems: e.additionalShoppingItems ?? [],
+          bought: e.bought ?? [],
+          inStock: e.inStock ?? [],
+          boughtAmounts: e.boughtAmounts ?? {},
+          inStockAmounts: e.inStockAmounts ?? {},
+          purchasePlaces: e.purchasePlaces ?? {},
+          comment: e.comment ?? "",
+          dishes: (e.dishes ?? []).map((d) => ({ ...d, discount: d.discount ?? 0, comment: d.comment ?? "" })),
+        };
+      })
+    : base.events;
+  const shoppingRowsByEvent = new Map(events.map((event) => [
+    event.id,
+    buildShopping(event, recipes, products, productCategories),
+  ]));
+  const combinedShoppingLists = Array.isArray(raw.combinedShoppingLists)
+    ? raw.combinedShoppingLists.map((list) => ({
+        ...list,
+        items: (Array.isArray(list.items) ? list.items : []).map((item) => {
+          const product = products.find((entry) => entry.id === item.productId) ?? item.customProduct;
+          const requiredAmount = item.requiredAmount ?? item.amount;
+          if (!product) return { ...item, requiredAmount };
+          const amount = isWeighed(product.unit) ? item.amount : ceilPurchaseAmount(item.amount);
+          const eventIds = item.usedIn?.length ? item.usedIn.map((usage) => usage.eventId) : list.eventIds;
+          const boughtAmount = events.reduce((sum, event) => {
+            if (!eventIds.includes(event.id)) return sum;
+            const required = shoppingRowsByEvent.get(event.id)
+              ?.find((row) => row.product.id === item.productId)?.amount ?? 0;
+            return sum + shoppingStatusAmount(event, item.productId, "bought", required);
+          }, 0);
+          const inStockAmount = events.reduce((sum, event) => {
+            if (!eventIds.includes(event.id)) return sum;
+            const required = shoppingRowsByEvent.get(event.id)
+              ?.find((row) => row.product.id === item.productId)?.amount ?? 0;
+            return sum + shoppingStatusAmount(event, item.productId, "inStock", required);
+          }, 0);
+          const resolvedBought = item.boughtAmount ?? (boughtAmount === 0 && item.bought ? amount : boughtAmount);
+          const resolvedInStock = item.inStockAmount ?? (inStockAmount === 0 && item.inStock ? amount : inStockAmount);
+          return {
+            ...item,
+            amount,
+            requiredAmount,
+            cost: ingredientCost({ productId: item.productId, amount }, [product, ...products]),
+            boughtAmount: Math.min(amount, resolvedBought),
+            inStockAmount: Math.min(amount, resolvedInStock),
+            bought: resolvedBought >= amount,
+            inStock: resolvedInStock >= amount,
+          };
+        }),
+      }))
+    : [];
   return {
     products,
     productCategories,
     categories: Array.isArray(raw.categories) ? raw.categories : base.categories,
     eventTypes,
     eventMenus,
-    recipes: Array.isArray(raw.recipes)
-      ? raw.recipes.map((r) => ({
-          ...r,
-          techNote: r.techNote ?? "",
-          serving: r.serving ?? "per-person",
-          calculateByTable: r.calculateByTable ?? false,
-          markupMode: r.markupMode ?? "percent",
-          markupValue: r.markupValue ?? (r as { markup?: number }).markup ?? 0,
-          hideFromPriceList: r.hideFromPriceList ?? false,
-        }))
-      : base.recipes,
+    recipes,
     priceLog: Array.isArray(raw.priceLog) ? raw.priceLog : [],
     services: Array.isArray(raw.services) ? raw.services : base.services,
-    events: Array.isArray(raw.events)
-      ? raw.events.map((e) => {
-        const defaultGuestsPerTable = eventTypes.find((eventType) => eventType.name === e.type)?.defaultGuestsPerTable
-          ?? (e.type === "Торжество" ? 6 : 8);
-          return {
-            ...e,
-            discount: e.discount ?? 0,
-            guestsPerTable: e.guestsPerTable ?? defaultGuestsPerTable,
-            tablesCount: e.tablesCount ?? Math.ceil((e.guests ?? 0) / defaultGuestsPerTable),
-            clientItems: e.clientItems ?? [],
-            additionalShoppingItems: e.additionalShoppingItems ?? [],
-            bought: e.bought ?? [],
-            inStock: e.inStock ?? [],
-            purchasePlaces: e.purchasePlaces ?? {},
-            comment: e.comment ?? "",
-            dishes: (e.dishes ?? []).map((d) => ({ ...d, discount: d.discount ?? 0, comment: d.comment ?? "" })),
-          };
-        })
-      : base.events,
+    events,
     tasks: Array.isArray(raw.tasks) ? raw.tasks : base.tasks,
-    combinedShoppingLists: Array.isArray(raw.combinedShoppingLists)
-      ? raw.combinedShoppingLists.map((list) => ({
-          ...list,
-          items: (Array.isArray(list.items) ? list.items : []).map((item) => {
-            const product = products.find((entry) => entry.id === item.productId) ?? item.customProduct;
-            const requiredAmount = item.requiredAmount ?? item.amount;
-            if (!product || isWeighed(product.unit)) return { ...item, requiredAmount };
-            const amount = ceilPurchaseAmount(item.amount);
-            return {
-              ...item,
-              amount,
-              requiredAmount,
-              cost: ingredientCost({ productId: item.productId, amount }, [product, ...products]),
-            };
-          }),
-        }))
-      : [],
+    combinedShoppingLists,
     requisites: { ...base.requisites, ...(raw.requisites ?? {}) },
   };
+}
+
+function updateEventShoppingAmount(
+  event: EventPlan,
+  product: Product,
+  field: "bought" | "inStock",
+  requestedAmount: number,
+  limit: number,
+  otherAmount: number,
+): EventPlan {
+  const maxAmount = Math.max(0, limit - otherAmount);
+  const amount = isWeighed(product.unit)
+    ? round2(Math.min(maxAmount, Math.max(0, requestedAmount)))
+    : Math.floor(Math.min(maxAmount, Math.max(0, requestedAmount)));
+  const amountsKey = field === "bought" ? "boughtAmounts" : "inStockAmounts";
+  const amounts = { ...(event[amountsKey] ?? {}) };
+  if (amount > 0) amounts[product.id] = amount;
+  else delete amounts[product.id];
+  const legacyValues = (event[field] ?? []).filter((id) => id !== product.id);
+  return {
+    ...event,
+    [amountsKey]: amounts,
+    [field]: legacyValues,
+  };
+}
+
+function refreshCombinedShoppingStatuses(
+  lists: AppState["combinedShoppingLists"],
+  events: EventPlan[],
+  recipes: Recipe[],
+  products: Product[],
+  categories: string[],
+  productId: string,
+): AppState["combinedShoppingLists"] {
+  return lists.map((list) => ({
+    ...list,
+    items: list.items.map((item) => {
+      if (item.productId !== productId) return item;
+      const eventIds = item.usedIn.length > 0 ? item.usedIn.map((usage) => usage.eventId) : list.eventIds;
+      const amounts = events
+        .filter((event) => eventIds.includes(event.id))
+        .map((event) => {
+          const row = buildShopping(event, recipes, products, categories)
+            .find((entry) => entry.product.id === productId);
+          if (!row) return { bought: 0, inStock: 0 };
+          return {
+            bought: shoppingStatusAmount(event, productId, "bought", row.amount),
+            inStock: shoppingStatusAmount(event, productId, "inStock", row.amount),
+          };
+        });
+      const boughtAmount = Math.min(item.amount, amounts.reduce((sum, entry) => sum + entry.bought, 0));
+      const inStockAmount = Math.min(item.amount, amounts.reduce((sum, entry) => sum + entry.inStock, 0));
+      return {
+        ...item,
+        boughtAmount,
+        inStockAmount,
+        bought: item.amount > 0 && boughtAmount >= item.amount,
+        inStock: item.amount > 0 && inStockAmount >= item.amount,
+      };
+    }),
+  }));
 }
 
 function snapshotsEqual(a: unknown, b: unknown): boolean {
@@ -247,7 +347,8 @@ interface StoreApi {
   toggleTask: (id: string) => void;
   saveCombinedShoppingList: (list: CombinedShoppingList) => void;
   deleteCombinedShoppingList: (id: string) => void;
-  setShoppingStatus: (eventIds: string[], productId: string, field: "bought" | "inStock", checked: boolean) => void;
+  setShoppingAmount: (eventIds: string[], productId: string, field: "bought" | "inStock", amount: number) => void;
+  setCombinedShoppingAmount: (listId: string, productId: string, field: "bought" | "inStock", amount: number) => void;
   setPurchasePlace: (eventIds: string[], productId: string, place: string) => void;
   saveRequisites: (r: Requisites) => void;
   usageInRecipes: (productId: string) => number;
@@ -264,7 +365,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const latestState = useRef(state);
-  const initialState = useRef(state);
+  const [initialSyncBaseline] = useState(readSyncBaseline);
   const lastSyncedState = useRef<string | null>(null);
   const lastRemoteUpdatedAt = useRef(0);
   const syncInitialized = useRef(!getRemoteSyncEnabled());
@@ -273,6 +374,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const syncNow = useRef<(() => Promise<void>) | null>(null);
   const saveTimer = useRef<number | null>(null);
   latestState.current = state;
+
+  const recordSyncedSnapshot = (snapshot: string, expectedCurrentSnapshot: string) => {
+    lastSyncedState.current = snapshot;
+    try {
+      if (JSON.stringify(latestState.current) === expectedCurrentSnapshot) {
+        localStorage.setItem(KEY, snapshot);
+      }
+      localStorage.setItem(SYNC_BASELINE_KEY, snapshot);
+    } catch (error) {
+      console.error("Не удалось сохранить последнюю синхронизированную копию.", error);
+      window.dispatchEvent(new CustomEvent("moe-cafe-storage-error"));
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -294,8 +408,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const currentSnapshot = JSON.stringify(current);
 
         if (!syncInitialized.current) {
-          const localChangedWhileLoading = currentSnapshot !== JSON.stringify(initialState.current);
-
           if (remote) {
             const remoteUpdatedAt = Date.parse(remote.updatedAt);
             if (Number.isNaN(remoteUpdatedAt)) {
@@ -304,19 +416,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
             const remoteState = normalize(remote.state);
             const remoteSnapshot = JSON.stringify(remoteState);
+            const baseline = initialSyncBaseline ?? remoteState;
+            const localHasUnsyncedChanges = initialSyncBaseline
+              ? !snapshotsEqual(current, initialSyncBaseline)
+              : !snapshotsEqual(current, baseline);
 
-            if (localChangedWhileLoading) {
-              const mergedState = mergeConcurrentState(initialState.current, current, remoteState);
+            if (localHasUnsyncedChanges) {
+              const mergedState = mergeConcurrentState(baseline, current, remoteState);
               const mergedSnapshot = JSON.stringify(mergedState);
               if (mergedSnapshot !== remoteSnapshot) {
                 setSyncStatus("syncing");
                 const savedAt = await saveRemoteSnapshot(mergedState);
                 lastRemoteUpdatedAt.current = Date.parse(savedAt);
-                lastSyncedState.current = mergedSnapshot;
+                recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
                 setLastSyncedAt(savedAt);
               } else {
                 lastRemoteUpdatedAt.current = remoteUpdatedAt;
-                lastSyncedState.current = mergedSnapshot;
+                recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
                 setLastSyncedAt(remote.updatedAt);
               }
               setState((value) => snapshotsEqual(value, current)
@@ -324,7 +440,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 : mergeConcurrentState(current, value, mergedState));
             } else {
               lastRemoteUpdatedAt.current = remoteUpdatedAt;
-              lastSyncedState.current = remoteSnapshot;
+              recordSyncedSnapshot(remoteSnapshot, currentSnapshot);
               setLastSyncedAt(remote.updatedAt);
               setState((value) => {
                 const valueSnapshot = JSON.stringify(value);
@@ -338,7 +454,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             setSyncStatus("syncing");
             const savedAt = await saveRemoteSnapshot(current);
             lastRemoteUpdatedAt.current = Date.parse(savedAt);
-            lastSyncedState.current = currentSnapshot;
+            recordSyncedSnapshot(currentSnapshot, currentSnapshot);
             setLastSyncedAt(savedAt);
           }
 
@@ -362,18 +478,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (isLocallyDirty) {
             const baseState = lastSyncedState.current
               ? normalize(JSON.parse(lastSyncedState.current) as Partial<AppState>)
-              : initialState.current;
+              : (initialSyncBaseline ?? remoteState);
             const mergedState = mergeConcurrentState(baseState, current, remoteState);
             const mergedSnapshot = JSON.stringify(mergedState);
             if (mergedSnapshot !== remoteSnapshot) {
               setSyncStatus("syncing");
               const savedAt = await saveRemoteSnapshot(mergedState);
               lastRemoteUpdatedAt.current = Date.parse(savedAt);
-              lastSyncedState.current = mergedSnapshot;
+              recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
               setLastSyncedAt(savedAt);
             } else {
               lastRemoteUpdatedAt.current = remoteUpdatedAt;
-              lastSyncedState.current = mergedSnapshot;
+              recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
               setLastSyncedAt(remote.updatedAt);
             }
             setState((value) => snapshotsEqual(value, current)
@@ -382,7 +498,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           } else {
             lastRemoteUpdatedAt.current = remoteUpdatedAt;
             const previousSnapshot = lastSyncedState.current;
-            lastSyncedState.current = remoteSnapshot;
+            recordSyncedSnapshot(remoteSnapshot, currentSnapshot);
             setLastSyncedAt(remote.updatedAt);
             setState((value) => {
               const valueSnapshot = JSON.stringify(value);
@@ -396,7 +512,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setSyncStatus("syncing");
           const savedAt = await saveRemoteSnapshot(current);
           lastRemoteUpdatedAt.current = Date.parse(savedAt);
-          lastSyncedState.current = currentSnapshot;
+          recordSyncedSnapshot(currentSnapshot, currentSnapshot);
           setLastSyncedAt(savedAt);
         } else {
           lastRemoteUpdatedAt.current = Math.max(lastRemoteUpdatedAt.current, remoteUpdatedAt);
@@ -814,63 +930,85 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   };
 
-  const setShoppingStatus: StoreApi["setShoppingStatus"] = (eventIds, productId, field, checked) => {
+  const setShoppingAmount: StoreApi["setShoppingAmount"] = (eventIds, productId, field, amount) => {
     setState((s) => {
+      const product = s.products.find((entry) => entry.id === productId)
+        ?? s.events.flatMap((event) => event.additionalShoppingItems ?? [])
+          .map((item) => getAdditionalShoppingProduct(item, s.products))
+          .find((entry) => entry?.id === productId);
+      if (!product) return s;
       const affectedEventIds = new Set(eventIds);
-      let expanded = true;
-      while (expanded) {
-        expanded = false;
-        for (const list of s.combinedShoppingLists) {
-          const item = list.items.find((entry) => entry.productId === productId);
-          const relatedEventIds = item
-            ? item.usedIn.length > 0
-              ? item.usedIn.map((usage) => usage.eventId)
-              : list.eventIds
-            : [];
-          if (!item || !relatedEventIds.some((eventId) => affectedEventIds.has(eventId))) continue;
-          for (const eventId of relatedEventIds) {
-            if (!affectedEventIds.has(eventId)) {
-              affectedEventIds.add(eventId);
-              expanded = true;
-            }
-          }
-        }
-      }
-
-      const otherField = field === "bought" ? "inStock" : "bought";
       const events = s.events.map((event) => {
         if (!affectedEventIds.has(event.id)) return event;
-        const current = new Set(event[field] ?? []);
-        const other = new Set(event[otherField] ?? []);
-        if (checked) {
-          current.add(productId);
-          other.delete(productId);
-        } else {
-          current.delete(productId);
-        }
-        return { ...event, [field]: [...current], [otherField]: [...other] };
+        const row = buildShopping(event, s.recipes, s.products, s.productCategories)
+          .find((entry) => entry.product.id === productId);
+        if (!row) return event;
+        const otherField = field === "bought" ? "inStock" : "bought";
+        const otherAmount = shoppingStatusAmount(event, productId, otherField, row.amount);
+        return updateEventShoppingAmount(event, product, field, amount, row.amount, otherAmount);
       });
+      return {
+        ...s,
+        events,
+        combinedShoppingLists: refreshCombinedShoppingStatuses(
+          s.combinedShoppingLists,
+          events,
+          s.recipes,
+          s.products,
+          s.productCategories,
+          productId,
+        ),
+      };
+    });
+  };
 
-      const combinedShoppingLists = s.combinedShoppingLists.map((list) => {
-        const item = list.items.find((entry) => entry.productId === productId);
-        const relatedEventIds = item
-          ? item.usedIn.length > 0
-            ? item.usedIn.map((usage) => usage.eventId)
-            : list.eventIds
-          : [];
-        if (!item || !relatedEventIds.some((eventId) => affectedEventIds.has(eventId))) return list;
-        return {
-          ...list,
-          items: list.items.map((entry) =>
-            entry.productId === productId
-              ? { ...entry, [field]: checked, [otherField]: checked ? false : entry[otherField] }
-              : entry,
-          ),
-          updatedAt: todayISO(),
-        };
+  const setCombinedShoppingAmount: StoreApi["setCombinedShoppingAmount"] = (listId, productId, field, requestedAmount) => {
+    setState((s) => {
+      const list = s.combinedShoppingLists.find((entry) => entry.id === listId);
+      const item = list?.items.find((entry) => entry.productId === productId);
+      if (!list || !item) return s;
+      const product = s.products.find((entry) => entry.id === productId) ?? item.customProduct;
+      if (!product) return s;
+      const eventIds = item.usedIn.length > 0 ? item.usedIn.map((usage) => usage.eventId) : list.eventIds;
+      const eventRows = eventIds.map((eventId) => {
+        const event = s.events.find((entry) => entry.id === eventId);
+        const row = event && buildShopping(event, s.recipes, s.products, s.productCategories)
+          .find((entry) => entry.product.id === productId);
+        return event && row ? { event, limit: row.amount } : null;
+      }).filter((entry): entry is { event: EventPlan; limit: number } => entry !== null);
+      const otherField = field === "bought" ? "inStock" : "bought";
+      const otherAmounts = new Map(eventRows.map(({ event, limit }) => [
+        event.id,
+        shoppingStatusAmount(event, productId, otherField, limit),
+      ]));
+      const available = eventRows.reduce((sum, { event, limit }) => sum + Math.max(0, limit - (otherAmounts.get(event.id) ?? 0)), 0);
+      const normalizedAmount = isWeighed(product.unit)
+        ? round2(Math.min(available, Math.max(0, requestedAmount)))
+        : Math.floor(Math.min(available, Math.max(0, requestedAmount)));
+      let remaining = normalizedAmount;
+      const affectedEventIds = new Set(eventRows.map(({ event }) => event.id));
+      const events = s.events.map((event) => {
+        if (!affectedEventIds.has(event.id)) return event;
+        const row = buildShopping(event, s.recipes, s.products, s.productCategories)
+          .find((entry) => entry.product.id === productId);
+        if (!row) return event;
+        const otherAmount = otherAmounts.get(event.id) ?? 0;
+        const allocation = Math.min(Math.max(0, row.amount - otherAmount), remaining);
+        remaining = Math.max(0, remaining - allocation);
+        return updateEventShoppingAmount(event, product, field, allocation, row.amount, otherAmount);
       });
-
-      return { ...s, events, combinedShoppingLists };
+      return {
+        ...s,
+        events,
+        combinedShoppingLists: refreshCombinedShoppingStatuses(
+          s.combinedShoppingLists,
+          events,
+          s.recipes,
+          s.products,
+          s.productCategories,
+          productId,
+        ),
+      };
     });
   };
 
@@ -967,7 +1105,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toggleTask,
     saveCombinedShoppingList,
     deleteCombinedShoppingList,
-    setShoppingStatus,
+    setShoppingAmount,
+    setCombinedShoppingAmount,
     setPurchasePlace,
     saveRequisites,
     usageInRecipes,

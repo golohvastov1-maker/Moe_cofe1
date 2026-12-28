@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
-import type { Category, DocKind, EventPlan, IngredientRow, ProductCategory, Unit } from "../types";
+import type { Category, ClientItem, DocKind, EventPlan, IngredientRow, ProductCategory, Unit } from "../types";
 import { MENU_ORDER, UNITS, amountUnitLabel, catStyle, compareProductCategories, eventTypeStyle, isPieceUnit, isWeighed, orderedRecipeCategories, recipePriceUnitLabel } from "../types";
 import { useStore } from "../store";
-import { amountLabel, buildShopping, comparePurchasePlaces, eventSummary, fmtDateShort, fmtMoney, getAdditionalShoppingProduct, ingredientCost, parseNum, pieceAmountLabel, plural, recipeCalculationCountLabel, recipeFinalPerPortion, recipePerPortion, recipeQuantityCountLabel, round2, servicesTotal, shoppingPieceAmountLabel, todayISO, uid } from "../utils";
-import { AmountEditor, DangerConfirm, Field, Modal, Segmented, ServingBadge, Stepper, StepperInput, inputCls, selectCls, textareaCls, useCountUp, useToast } from "./UI";
+import { amountLabel, buildShopping, comparePurchasePlaces, eventSummary, fmtDateShort, fmtMoney, getAdditionalShoppingProduct, ingredientCost, parseNum, pieceAmountLabel, plural, recipeCalculationCountLabel, recipeFinalPerPortion, recipePerPortion, recipeQuantityCountLabel, round2, servicesTotal, shoppingPieceAmountLabel, shoppingStatusAmount, todayISO, uid } from "../utils";
+import { AmountEditor, DangerConfirm, Field, Modal, Segmented, ServingBadge, ShoppingAmountInput, ShoppingStatusActions, Stepper, StepperInput, inputCls, selectCls, textareaCls, useCountUp, useToast } from "./UI";
 import { IcBook, IcBriefcase, IcCart, IcChevronLeft, IcComment, IcDoc, IcPencil, IcPlus, IcReset, IcRuble, IcSearch, IcUsers, IcX } from "./Icons";
 import { EventDocPreview } from "./PrintDocs";
 import { EventSheet } from "./EventsScreen";
@@ -16,7 +16,7 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
   return <DetailInner ev={ev} onBack={onBack} />;
 }
 
-type TabId = "menu" | "client" | "services" | "docs" | "comment";
+type TabId = "menu" | "shopping" | "client" | "services" | "docs" | "comment";
 
 function DetailInner({ ev, onBack }: { ev: EventPlan; onBack: () => void }) {
   const { state, saveEvent, deleteEvent } = useStore();
@@ -35,9 +35,14 @@ function DetailInner({ ev, onBack }: { ev: EventPlan; onBack: () => void }) {
   const animGrand = useCountUp(sum.grand, 600);
   const typeSt = eventTypeStyle(ev.type);
   const update = (patch: Partial<EventPlan>) => saveEvent({ ...ev, ...patch });
+  const clientMenuDishCount = ev.dishes.filter((dish) => dish.clientProvided).length;
+  const clientIngredientCount = buildShopping(ev, state.recipes, state.products, state.productCategories)
+    .filter((row) => (row.clientAmount ?? 0) > 0).length;
+  const clientItemCount = (ev.clientItems?.length ?? 0) + clientMenuDishCount + clientIngredientCount;
   const TABS: { id: TabId; label: string; short: string; Icon: typeof IcBook }[] = [
     { id: "menu", label: `Меню · ${ev.dishes.length}`, short: `Меню · ${ev.dishes.length}`, Icon: IcBook },
-    { id: "client", label: `Клиент · ${ev.clientItems?.length ?? 0}`, short: `Клиент · ${ev.clientItems?.length ?? 0}`, Icon: IcUsers },
+    { id: "shopping", label: "Список покупок", short: "Покупки", Icon: IcCart },
+    { id: "client", label: `Клиент · ${clientItemCount}`, short: `Клиент · ${clientItemCount}`, Icon: IcUsers },
     { id: "services", label: `Услуги и скидки · ${ev.services.length}`, short: `Услуги · ${ev.services.length}`, Icon: IcBriefcase },
     { id: "docs", label: "Документы", short: "Документы", Icon: IcDoc },
     { id: "comment", label: "Комментарий", short: "Заметка", Icon: IcComment },
@@ -70,6 +75,7 @@ function DetailInner({ ev, onBack }: { ev: EventPlan; onBack: () => void }) {
       </div>
       <div className="mt-5">
         {tab === "menu" && <MenuTab ev={ev} onAdd={() => { setReplaceDishId(null); setPickerOpen(true); }} onReplace={(recipeId) => { setReplaceDishId(recipeId); setPickerOpen(true); }} onEditDish={setEditDishId} sortBy={sortBy} setSortBy={setSortBy} />}
+        {tab === "shopping" && <ShoppingTab ev={ev} />}
         {tab === "client" && <ClientItemsTab ev={ev} />}
         {tab === "services" && <ServicesTab ev={ev} />}
         {tab === "docs" && <DocsTab ev={ev} onOpenDoc={(kind, mode) => { setDocSortMode(mode); setDocKind(kind); }} />}
@@ -209,7 +215,7 @@ function MenuTab({ ev, onAdd, onReplace, onEditDish, sortBy, setSortBy }: { ev: 
                     <div key={d.recipe.id} className="reveal rounded-[14px] border border-line bg-pine-800 p-3.5" style={{ animationDelay: `${Math.min(i * 40, 300)}ms` }}>
                       <div className="flex items-center gap-2">
                         <div className="min-w-0 grow">
-                          <div className="flex flex-wrap items-center gap-2"><p className="truncate text-[13.5px] font-semibold text-cream">{d.recipe.name}</p><ServingBadge serving={d.recipe.serving} />{d.recipe.calculateByTable && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">по столам</span>}{d.overridden && <span className="shrink-0 rounded-full border border-glacier/30 bg-glacier/10 px-2 py-0.5 text-[9px] font-bold uppercase text-glacier">состав изменён</span>}{d.dish.comment && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">есть комментарий</span>}</div>
+                          <div className="flex flex-wrap items-center gap-2"><p className="truncate text-[13.5px] font-semibold text-cream">{d.recipe.name}</p><ServingBadge serving={d.recipe.serving} />{d.recipe.calculateByTable && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">по столам</span>}{d.dish.clientProvided && <span className="shrink-0 rounded-full border border-glacier/30 bg-glacier/10 px-2 py-0.5 text-[9px] font-bold uppercase text-glacier">клиент</span>}{d.overridden && <span className="shrink-0 rounded-full border border-glacier/30 bg-glacier/10 px-2 py-0.5 text-[9px] font-bold uppercase text-glacier">состав изменён</span>}{d.dish.comment && <span className="shrink-0 rounded-full border border-saffron/30 bg-saffron/10 px-2 py-0.5 text-[9px] font-bold uppercase text-saffron">есть комментарий</span>}</div>
                           <p className="mt-0.5 text-[11px] text-sage">{fmtMoney(basePer)} {recipePriceUnitLabel(d.recipe)} · выход {d.recipe.servingWeight} г{disc > 0 && <span className="text-coral"> · скидка −{disc}%</span>}</p>
                           {!d.includedInEventTotal && <p className="mt-0.5 text-[10px] font-semibold text-sage">Не учитывается в стоимости мероприятия</p>}
                           {d.dish.comment && <p className="mt-1 truncate text-[10.5px] text-saffron/80">* {d.dish.comment}</p>}
@@ -221,9 +227,14 @@ function MenuTab({ ev, onAdd, onReplace, onEditDish, sortBy, setSortBy }: { ev: 
                       <div className="mt-2.5 flex flex-wrap items-center gap-3">
                         <StepperInput small value={d.dish.portions} min={1} onChange={(n) => updateDish(d.recipe.id, { portions: n })} />
                         <span className="text-[11px] text-sage">{plural(d.dish.portions, d.recipe.calculateByTable ? ["стол", "стола", "столов"] : ["порция", "порции", "порций"])}</span>
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-glacier">
+                          <input type="checkbox" checked={d.dish.clientProvided ?? false} onChange={(event) => updateDish(d.recipe.id, { clientProvided: event.target.checked })} className="h-4 w-4 rounded border-line bg-pine-850 accent-glacier" />
+                          Привозит/готовит клиент
+                        </label>
                         <label className="flex items-center gap-1.5 text-[11px] text-sage">скидка<input value={String(disc || "")} onChange={(e) => updateDish(d.recipe.id, { discount: Math.max(0, Math.min(100, parseNum(e.target.value))) })} inputMode="numeric" placeholder="0" className="w-12 rounded-[9px] border border-line bg-pine-850 px-2 py-1 text-right font-display text-[12px] font-semibold outline-none focus:border-coral/60" />%</label>
                         <p className="ml-auto whitespace-nowrap font-display text-[15px] font-bold text-saffron">{fmtMoney(line)}</p>
                       </div>
+                      {d.dish.clientProvided && <input value={d.dish.comment ?? ""} onChange={(event) => updateDish(d.recipe.id, { comment: event.target.value || undefined })} placeholder="Комментарий к блюду клиента" aria-label={`Комментарий к клиентскому блюду: ${d.recipe.name}`} className={inputCls + " mt-2 py-2 text-[12px]"} />}
                     </div>
                   );
                 })}
@@ -245,7 +256,7 @@ function AddDishPicker({ open, onClose, ev, replacingRecipeId, onAdd }: { open: 
   return (
     <Modal open={open} onClose={onClose} title={replacingRecipeId ? "Заменить блюдо" : "Добавить блюдо"} subtitle={`По умолчанию: ${ev.guests} гостей или ${ev.tablesCount} столов — в зависимости от рецепта`}>
       <div className="relative"><IcSearch size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sage" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по рецептам…" className={inputCls + " pl-10"} autoFocus /></div>
-      <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-1">{(["все", ...state.categories.map(c => c.name)] as const).map((c) => (<button key={c} onClick={() => setCat(c)} className={`tap shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors ${cat === c ? "border-saffron/60 bg-saffron/15 text-saffron" : "border-line bg-pine-800 text-sage hover:text-cream"}`}>{c === "все" ? "Все категории" : c}</button>))}</div>
+      <div className="mt-3 flex flex-wrap gap-1.5 pb-1">{(["все", ...state.categories.map(c => c.name)] as const).map((c) => (<button key={c} onClick={() => setCat(c)} aria-pressed={cat === c} className={`tap shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors ${cat === c ? "border-saffron/60 bg-saffron/15 text-saffron" : "border-line bg-pine-800 text-sage hover:text-cream"}`}>{c === "все" ? "Все категории" : c}</button>))}</div>
       <div className="mt-3 space-y-2 pb-2">
         {list.map((r) => { const st = catStyle(r.category); const added = ev.dishes.some((d) => d.recipeId === r.id && d.recipeId !== replacingRecipeId); return (<button key={r.id} disabled={added} onClick={() => onAdd(r.id)} className={`tap flex w-full items-center gap-3 rounded-[12px] border px-3.5 py-3 text-left transition-colors ${added ? "border-mint/25 bg-mint/6 opacity-60" : "border-line bg-pine-800 hover:border-saffron/40"}`}><span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]" style={{ background: st.bg, color: st.fg }}><IcBook size={17} /></span><span className="min-w-0 grow"><span className="block truncate text-[13.5px] font-semibold text-cream">{r.name}</span><span className="text-[11px] text-sage">{r.category} · рассчитано на {recipeCalculationCountLabel(r, r.portions)}</span></span><span className="shrink-0 text-right"><span className="block font-display text-[13px] font-bold text-mint">{fmtMoney(recipeFinalPerPortion(r, state.products))}</span><span className="text-[10px] text-sage">{recipePriceUnitLabel(r)}</span></span>{added ? (<span className="shrink-0 text-[11px] font-bold text-mint">в меню</span>) : (<IcPlus size={16} className="shrink-0 text-saffron" />)}</button>); })}
         {list.length === 0 && <p className="py-6 text-center text-[13px] text-sage">Ничего не нашлось</p>}
@@ -381,49 +392,75 @@ function IngredientEditor({ ev, recipeId, onClose }: { ev: EventPlan; recipeId: 
 }
 
 function ClientItemsTab({ ev }: { ev: EventPlan }) {
-  const { saveEvent } = useStore();
+  const { state, saveEvent } = useStore();
   const toast = useToast();
-  const [addOpen, setAddOpen] = useState(false);
+  const [addingKind, setAddingKind] = useState<ClientItem["kind"] | null>(null);
   const [editingItem, setEditingItem] = useState<string | null>(null);
+  const categoryNames = useMemo(() => state.categories.map((category) => category.name), [state.categories]);
   const clientItems = ev.clientItems ?? [];
-  const addItem = (item: { name: string; amount: number; unit: string; note?: string }) => { saveEvent({ ...ev, clientItems: [...clientItems, { id: uid(), ...item }] }); toast("Позиция клиента добавлена"); setAddOpen(false); };
-  const updateItem = (id: string, patch: Partial<{ name: string; amount: number; unit: string; note?: string }>) => { saveEvent({ ...ev, clientItems: clientItems.map((item) => (item.id === id ? { ...item, ...patch } : item)) }); toast("Позиция обновлена"); setEditingItem(null); };
+  const menuDishes = ev.dishes.flatMap((dish) => {
+    if (!dish.clientProvided) return [];
+    const recipe = state.recipes.find((item) => item.id === dish.recipeId);
+    return recipe ? [{ dish, recipe }] : [];
+  });
+  const ingredientProducts = buildShopping(ev, state.recipes, state.products, state.productCategories)
+    .filter((row) => (row.clientAmount ?? 0) > 0);
+  const addItem = (item: Omit<ClientItem, "id">) => { saveEvent({ ...ev, clientItems: [...clientItems, { id: uid(), ...item }] }); toast("Позиция клиента добавлена"); setAddingKind(null); };
+  const updateItem = (id: string, patch: Partial<Omit<ClientItem, "id">>) => { saveEvent({ ...ev, clientItems: clientItems.map((item) => (item.id === id ? { ...item, ...patch } : item)) }); toast("Позиция обновлена"); setEditingItem(null); };
   const removeItem = (id: string) => { saveEvent({ ...ev, clientItems: clientItems.filter((item) => item.id !== id) }); toast("Позиция удалена", "del"); };
   return (
     <div className="space-y-5">
       <div className="reveal rounded-[16px] border border-glacier/30 bg-glacier/5 p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div><h3 className="flex items-center gap-2 font-display text-[15px]"><IcUsers size={16} className="text-glacier" /> Продукты клиента</h3><p className="mt-1 text-[11.5px] text-sage">Позиции, которые клиент привозит или готовит самостоятельно. Эти продукты не включаются в список закупок.</p></div>
-          <button onClick={() => setAddOpen(true)} className="tap flex shrink-0 items-center gap-1.5 rounded-[10px] bg-glacier/20 px-3 py-2 text-[11.5px] font-semibold text-glacier hover:bg-glacier/30"><IcPlus size={14} /> Добавить</button>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div><h3 className="flex items-center gap-2 font-display text-[15px]"><IcUsers size={16} className="text-glacier" /> Блюда и продукты клиента</h3><p className="mt-1 text-[11.5px] text-sage">Отмеченные блюда и продукты из меню здесь появляются автоматически.</p></div>
+          <div className="flex flex-wrap gap-1.5">
+            <button onClick={() => setAddingKind("dish")} className="tap flex items-center gap-1 rounded-[10px] bg-glacier/20 px-2.5 py-2 text-[11px] font-semibold text-glacier hover:bg-glacier/30"><IcPlus size={13} /> Блюдо</button>
+            <button onClick={() => setAddingKind("product")} className="tap flex items-center gap-1 rounded-[10px] border border-glacier/30 px-2.5 py-2 text-[11px] font-semibold text-glacier hover:bg-glacier/10"><IcPlus size={13} /> Продукт</button>
+          </div>
         </div>
       </div>
-      {clientItems.length === 0 ? (<p className="reveal rounded-[12px] border border-dashed border-pine-500/70 px-4 py-6 text-center text-[12.5px] text-sage">Нет позиций от клиента</p>) : (
-        <div className="space-y-2">
-          {clientItems.map((item, i) => (
-            <div key={item.id} className="reveal flex items-center gap-3 rounded-[14px] border border-glacier/20 bg-pine-800 p-3.5" style={{ animationDelay: `${Math.min(i * 40, 300)}ms` }}>
-              <div className="min-w-0 grow"><p className="truncate text-[13.5px] font-semibold text-cream">{item.name}</p><p className="mt-0.5 text-[11px] text-sage">{item.amount} {item.unit}{item.note && <span className="ml-2 text-glacier">· {item.note}</span>}</p></div>
-              <button onClick={() => setEditingItem(item.id)} className="tap grid h-7 w-7 shrink-0 place-items-center rounded-full border border-line text-sage hover:border-glacier/40 hover:text-glacier" aria-label="Редактировать"><IcPencil size={13} /></button>
-              <DangerConfirm onConfirm={() => removeItem(item.id)} />
-            </div>
-          ))}
-        </div>
-      )}
-      <ClientItemModal open={addOpen} onClose={() => setAddOpen(false)} onSave={addItem} />
-      {editingItem && (<ClientItemModal open={true} onClose={() => setEditingItem(null)} item={clientItems.find((i) => i.id === editingItem)} onSave={(data) => updateItem(editingItem, data)} />)}
+      {menuDishes.length > 0 && <div className="space-y-2">
+        <h4 className="text-[11px] font-bold uppercase tracking-[0.1em] text-glacier">Готовые блюда из меню</h4>
+        {menuDishes.map(({ dish, recipe }) => <div key={dish.recipeId} className="rounded-[14px] border border-glacier/20 bg-pine-800 p-3.5">
+          <div className="flex flex-wrap items-center gap-2"><p className="min-w-0 grow text-[13.5px] font-semibold text-cream">{recipe.name}</p><span className="rounded-full bg-glacier/10 px-2 py-0.5 text-[10px] font-semibold text-glacier">{recipe.category}</span><span className="text-[11px] text-sage">{dish.portions} {recipe.calculateByTable ? "столов" : "порций"}</span></div>
+          {dish.comment && <p className="mt-1 text-[11px] text-sage">{dish.comment}</p>}
+        </div>)}
+      </div>}
+      {ingredientProducts.length > 0 && <div className="space-y-2">
+        <h4 className="text-[11px] font-bold uppercase tracking-[0.1em] text-glacier">Продукты из состава меню</h4>
+        {ingredientProducts.map((row) => <div key={row.product.id} className="rounded-[14px] border border-glacier/20 bg-pine-800 p-3.5">
+          <p className="text-[13px] font-semibold text-cream">{row.product.name} · {isPieceUnit(row.product.unit) ? pieceAmountLabel(row.product, row.clientAmount ?? 0) : amountLabel(row.clientAmount ?? 0, row.product.unit)}</p>
+          {row.clientNotes && <p className="mt-1 text-[11px] text-sage">{row.clientNotes}</p>}
+        </div>)}
+      </div>}
+      {clientItems.length > 0 && <div className="space-y-2">
+        <h4 className="text-[11px] font-bold uppercase tracking-[0.1em] text-glacier">Добавленные позиции</h4>
+        {clientItems.map((item, i) => (
+          <div key={item.id} className="reveal flex items-center gap-3 rounded-[14px] border border-glacier/20 bg-pine-800 p-3.5" style={{ animationDelay: `${Math.min(i * 40, 300)}ms` }}>
+            <div className="min-w-0 grow"><p className="truncate text-[13.5px] font-semibold text-cream">{item.name}</p><p className="mt-0.5 text-[11px] text-sage">{item.kind === "dish" && item.category && <>{item.category} · </>}{item.amount} {item.unit}{item.note && <span className="ml-2 text-glacier">· {item.note}</span>}</p></div>
+            <button onClick={() => setEditingItem(item.id)} className="tap grid h-7 w-7 shrink-0 place-items-center rounded-full border border-line text-sage hover:border-glacier/40 hover:text-glacier" aria-label="Редактировать"><IcPencil size={13} /></button>
+            <DangerConfirm onConfirm={() => removeItem(item.id)} />
+          </div>
+        ))}
+      </div>}
+      {menuDishes.length + ingredientProducts.length + clientItems.length === 0 && <p className="reveal rounded-[12px] border border-dashed border-pine-500/70 px-4 py-6 text-center text-[12.5px] text-sage">Нет позиций от клиента. Отметьте блюдо или продукт в меню либо добавьте его здесь.</p>}
+      {addingKind && <ClientItemModal open onClose={() => setAddingKind(null)} kind={addingKind} categories={categoryNames} onSave={addItem} />}
+      {editingItem && <ClientItemModal open item={clientItems.find((item) => item.id === editingItem)} kind={clientItems.find((item) => item.id === editingItem)?.kind ?? "product"} categories={categoryNames} onClose={() => setEditingItem(null)} onSave={(data) => updateItem(editingItem, data)} />}
     </div>
   );
 }
 
-function ClientItemModal({ open, onClose, item, onSave }: { open: boolean; onClose: () => void; item?: { name: string; amount: number; unit: string; note?: string }; onSave: (data: { name: string; amount: number; unit: string; note?: string }) => void }) {
+function ClientItemModal({ open, onClose, item, kind, categories, onSave }: { open: boolean; onClose: () => void; item?: ClientItem; kind: NonNullable<ClientItem["kind"]>; categories: string[]; onSave: (data: Omit<ClientItem, "id">) => void }) {
   const [name, setName] = useState(item?.name ?? "");
   const [amount, setAmount] = useState(String(item?.amount ?? ""));
-  const [unit, setUnit] = useState(item?.unit ?? "кг");
+  const [unit, setUnit] = useState(item?.unit ?? (kind === "dish" ? "порций" : "кг"));
+  const [category, setCategory] = useState(item?.category ?? categories[0] ?? "");
   const [note, setNote] = useState(item?.note ?? "");
-  useEffect(() => { if (open) { setName(item?.name ?? ""); setAmount(String(item?.amount ?? "")); setUnit(item?.unit ?? "кг"); setNote(item?.note ?? ""); } }, [open, item]);
+  useEffect(() => { if (open) { setName(item?.name ?? ""); setAmount(String(item?.amount ?? "")); setUnit(item?.unit ?? (kind === "dish" ? "порций" : "кг")); setCategory(item?.category ?? categories[0] ?? ""); setNote(item?.note ?? ""); } }, [open, item, kind, categories]);
   const valid = name.trim().length > 0 && parseNum(amount) > 0;
-  const handleSave = () => { if (!valid) return; onSave({ name: name.trim(), amount: parseNum(amount), unit, note: note.trim() || undefined }); };
+  const handleSave = () => { if (!valid) return; onSave({ name: name.trim(), amount: parseNum(amount), unit, kind, category: kind === "dish" ? category : undefined, note: note.trim() || undefined }); };
   return (
-    <Modal open={open} onClose={onClose} title={item ? "Редактировать позицию" : "Новая позиция клиента"} subtitle="Продукт, который привозит или готовит клиент" footer={
+    <Modal open={open} onClose={onClose} title={item ? "Редактировать позицию" : kind === "dish" ? "Готовое блюдо клиента" : "Отдельный продукт клиента"} subtitle={kind === "dish" ? "Блюдо попадёт в задание повару в выбранной категории" : "Отдельный продукт, который привозит клиент"} footer={
       <div className="flex items-center gap-3">
         <button onClick={onClose} className="tap shrink-0 rounded-[14px] border border-line px-5 py-3 font-display text-[13px] font-bold text-sage transition-colors hover:border-pine-400 hover:text-cream">Отмена</button>
         <button onClick={handleSave} disabled={!valid} className="tap grow rounded-[14px] bg-saffron py-3 font-display text-[13px] font-bold text-pine-950 transition-opacity disabled:opacity-35">Сохранить</button>
@@ -431,9 +468,10 @@ function ClientItemModal({ open, onClose, item, onSave }: { open: boolean; onClo
     }>
       <div className="space-y-5">
         <Field label="Название"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, Торт от бабушки" className={inputCls} autoFocus={!item} /></Field>
+        {kind === "dish" && <Field label="Категория блюда"><select value={category} onChange={(event) => setCategory(event.target.value)} className={selectCls}>{categories.map((categoryName) => <option key={categoryName} value={categoryName}>{categoryName}</option>)}</select></Field>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Количество"><input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" className={inputCls + " font-display font-semibold"} /></Field>
-          <Field label="Единица"><select value={unit} onChange={(e) => setUnit(e.target.value)} className={selectCls}><option value="кг">кг</option><option value="г">г</option><option value="л">л</option><option value="мл">мл</option><option value="шт">шт</option><option value="упак">упак</option><option value="порция">порция</option></select></Field>
+          <Field label="Единица"><select value={unit} onChange={(e) => setUnit(e.target.value)} className={selectCls}><option value="кг">кг</option><option value="г">г</option><option value="л">л</option><option value="мл">мл</option><option value="шт">шт</option><option value="упак">упак</option><option value="порция">порция</option><option value="порций">порций</option><option value="столов">столов</option></select></Field>
         </div>
         <Field label="Комментарий" hint="Необязательно"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Например, привезёт за 2 часа до начала" className={inputCls} /></Field>
       </div>
@@ -498,8 +536,27 @@ function CustomServiceModal({ open, onClose, onAdd }: { open: boolean; onClose: 
   );
 }
 
-function DocsTab({ ev, onOpenDoc }: { ev: EventPlan; onOpenDoc: (k: DocKind, sortMode: "category" | "place") => void }) {
-  const { state, saveEvent, setShoppingStatus, setPurchasePlace } = useStore();
+function DocsTab({ ev, onOpenDoc }: { ev: EventPlan; onOpenDoc: (kind: DocKind, sortMode: "category" | "place") => void }) {
+  const docs: { kind: DocKind; title: string; desc: string; Icon: typeof IcDoc }[] = [
+    { kind: "chef", title: "Задание для поваров", desc: "Техкарты по зонам кухни с весами на число порций", Icon: IcBook },
+    { kind: "shopping", title: "Сводный список закупок", desc: "Агрегация ингредиентов всего меню", Icon: IcCart },
+    { kind: "invoice", title: "Счёт для клиента", desc: ev.type === "Поминки" ? "Для поминок — услуги и дополнительные блюда; блюда категории «Поминки» скрыты" : "Блюда по категориям с наценкой + услуги и скидки", Icon: IcRuble },
+  ];
+  return (
+    <div className="grid gap-2.5 sm:grid-cols-3">
+      {docs.map((doc, index) => (
+        <button key={doc.kind} onClick={() => onOpenDoc(doc.kind, "category")} className="reveal card-hover rounded-[16px] border border-line bg-pine-800 p-4 text-left" style={{ animationDelay: `${index * 60}ms` }}>
+          <doc.Icon size={20} className="text-saffron" />
+          <p className="mt-2.5 font-display text-[14px] leading-snug">{doc.title}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-sage">{doc.desc}</p>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ShoppingTab({ ev }: { ev: EventPlan }) {
+  const { state, saveEvent, setShoppingAmount, setPurchasePlace } = useStore();
   const toast = useToast();
   const [sortMode, setSortMode] = useState<"category" | "place">("category");
   const [groupFilter, setGroupFilter] = useState("all");
@@ -519,8 +576,6 @@ function DocsTab({ ev, onOpenDoc }: { ev: EventPlan; onOpenDoc: (k: DocKind, sor
     return compareProductCategories(productA.category, productB.category, state.productCategories)
       || productA.name.localeCompare(productB.name, "ru");
   });
-  const bought = new Set(ev.bought ?? []);
-  const inStock = new Set(ev.inStock ?? []);
   const groupOptions = sortMode === "category"
     ? [...new Set(shopping.map((row) => row.product.category))].sort((a, b) => compareProductCategories(a, b, state.productCategories))
     : [...new Set(shopping.map((row) => ev.purchasePlaces?.[row.product.id]?.trim() ?? ""))].sort(comparePurchasePlaces);
@@ -563,21 +618,21 @@ function DocsTab({ ev, onOpenDoc }: { ev: EventPlan; onOpenDoc: (k: DocKind, sor
     });
     toast("Дополнительная позиция удалена", "info");
   };
-  const toggle = (field: "bought" | "inStock", productId: string) => {
-    setShoppingStatus([ev.id], productId, field, !ev[field]?.includes(productId));
+  const statusAmounts = (productId: string, requiredAmount: number) => ({
+    bought: shoppingStatusAmount(ev, productId, "bought", requiredAmount),
+    inStock: shoppingStatusAmount(ev, productId, "inStock", requiredAmount),
+  });
+  const remainingAmount = (productId: string, requiredAmount: number) => {
+    const status = statusAmounts(productId, requiredAmount);
+    return Math.max(0, requiredAmount - status.bought - status.inStock);
   };
-  const toBuy = shopping.filter((r) => !bought.has(r.product.id) && !inStock.has(r.product.id));
-  const toBuySum = toBuy.reduce((s, r) => s + r.cost, 0);
-  const DOCS: { kind: DocKind; title: string; desc: string; Icon: typeof IcDoc }[] = [
-    { kind: "chef", title: "Задание для поваров", desc: "Техкарты по зонам кухни с весами на число порций", Icon: IcBook },
-    { kind: "shopping", title: "Сводный список закупок", desc: "Агрегация ингредиентов всего меню", Icon: IcCart },
-    { kind: "invoice", title: "Счёт для клиента", desc: ev.type === "Поминки" ? "Для поминок — услуги и дополнительные блюда; блюда категории «Поминки» скрыты" : "Блюда по категориям с наценкой + услуги и скидки", Icon: IcRuble },
-  ];
+  const toBuy = shopping.filter((row) => remainingAmount(row.product.id, row.amount) > 0);
+  const toBuySum = toBuy.reduce((sum, row) => sum + ingredientCost({
+    productId: row.product.id,
+    amount: remainingAmount(row.product.id, row.amount),
+  }, [row.product, ...state.products]), 0);
   return (
     <div className="space-y-6">
-      <div className="grid gap-2.5 sm:grid-cols-3">
-        {DOCS.map((d, i) => (<button key={d.kind} onClick={() => onOpenDoc(d.kind, sortMode)} className="reveal card-hover rounded-[16px] border border-line bg-pine-800 p-4 text-left" style={{ animationDelay: `${i * 60}ms` }}><d.Icon size={20} className="text-saffron" /><p className="mt-2.5 font-display text-[14px] leading-snug">{d.title}</p><p className="mt-1 text-[11px] leading-relaxed text-sage">{d.desc}</p></button>))}
-      </div>
       <div className="reveal">
         <div className="mb-4 rounded-[14px] border border-line bg-pine-800 p-3.5">
           <h2 className="font-display text-[14px] text-cream">Дополнительные позиции</h2>
@@ -675,25 +730,34 @@ function DocsTab({ ev, onOpenDoc }: { ev: EventPlan; onOpenDoc: (k: DocKind, sor
                 : comparePurchasePlaces(a, b));
               return sortedGroups.map((groupName) => {
                 const items = [...groups.get(groupName)!].sort((a, b) => {
-                  const doneA = bought.has(a.product.id) || inStock.has(a.product.id);
-                  const doneB = bought.has(b.product.id) || inStock.has(b.product.id);
+                  const doneA = remainingAmount(a.product.id, a.amount) <= 0;
+                  const doneB = remainingAmount(b.product.id, b.amount) <= 0;
                   return Number(doneA) - Number(doneB) || a.product.name.localeCompare(b.product.name, "ru");
                 });
-                const categoryTotal = items.reduce((s, r) => s + r.cost, 0);
-                const categoryToBuy = items.filter((r) => !bought.has(r.product.id) && !inStock.has(r.product.id));
+                const categoryToBuy = items.filter((row) => remainingAmount(row.product.id, row.amount) > 0);
+                const categoryTotal = categoryToBuy.reduce((sum, row) => sum + ingredientCost({
+                  productId: row.product.id,
+                  amount: remainingAmount(row.product.id, row.amount),
+                }, [row.product, ...state.products]), 0);
                 return (
                   <div key={groupName} className="reveal">
                     <div className="mb-2.5 flex items-center gap-2.5"><span className="h-2 w-2 rounded-full bg-mint" /><h3 className="font-display text-[13px] font-bold text-mint">{groupName || "Место не указано"}</h3><span className="text-[11px] font-semibold text-sage">{items.length} {items.length === 1 ? "позиция" : items.length < 5 ? "позиции" : "позиций"}</span><span className="h-px grow bg-line" /><span className="hidden text-[11px] text-sage sm:inline">к закупке {categoryToBuy.length} · {fmtMoney(categoryTotal)}</span></div>
                     <div className="space-y-2">
                       {items.map((r) => {
-                        const isBought = bought.has(r.product.id);
-                        const isStock = inStock.has(r.product.id);
+                        const status = statusAmounts(r.product.id, r.amount);
+                        const left = Math.max(0, r.amount - status.bought - status.inStock);
+                        const isDone = left <= 0;
                         const hasClientItems = (r.clientAmount ?? 0) > 0;
                         return (
-                          <div key={r.product.id} className={`reveal flex flex-wrap items-center gap-2.5 rounded-[13px] border px-3.5 py-2.5 transition-all ${isBought || isStock ? "border-mint/25 bg-mint/5 opacity-80" : "border-line bg-pine-800"}`}>
+                          <div key={r.product.id} className={`reveal flex flex-wrap items-center gap-2.5 rounded-[13px] border px-3.5 py-2.5 transition-all ${isDone ? "border-mint/25 bg-mint/5 opacity-80" : "border-line bg-pine-800"}`}>
                             <div className="min-w-0 grow">
-                              <p className={`truncate text-[13px] font-semibold text-cream ${isBought || isStock ? "text-sage" : ""}`}>{r.product.name}</p>
-                              <p className="text-[10.5px] text-sage">{isPieceUnit(r.product.unit) ? shoppingPieceAmountLabel(r.product, r.amount, r.requiredAmount) : amountLabel(r.amount, r.product.unit)} · {fmtMoney(r.cost)}</p>
+                              <p className={`truncate text-[13px] font-semibold text-cream ${isDone ? "text-sage" : ""}`}>{r.product.name}</p>
+                              <p className="text-[10.5px] text-sage">Нужно {isPieceUnit(r.product.unit) ? shoppingPieceAmountLabel(r.product, r.amount, r.requiredAmount) : amountLabel(r.amount, r.product.unit)} · {fmtMoney(r.cost)}</p>
+                              <p className="text-[10px] text-sage">
+                                Куплено: {amountLabel(status.bought, r.product.unit)}
+                                {" · "}На складе: {amountLabel(status.inStock, r.product.unit)}
+                                {" · "}Осталось: {amountLabel(left, r.product.unit)}
+                              </p>
                               {hasClientItems && <p className="mt-1 text-[10px] text-glacier"><span className="font-semibold">Клиент:</span> {isPieceUnit(r.product.unit) ? pieceAmountLabel(r.product, r.clientAmount!) : amountLabel(r.clientAmount!, r.product.unit)}{r.clientNotes && <span className="ml-1 text-sage">· {r.clientNotes}</span>}</p>}
                               {r.usedInDishes && r.usedInDishes.length > 0 && <p className="mt-1 text-[10px] text-sage"><span className="font-semibold">В блюдах:</span> {r.usedInDishes.map((d) => `${d.name} — ${d.amount}`).join(", ")}</p>}
                             </div>
@@ -702,10 +766,18 @@ function DocsTab({ ev, onOpenDoc }: { ev: EventPlan; onOpenDoc: (k: DocKind, sor
                               value={ev.purchasePlaces?.[r.product.id] ?? ""}
                               onChange={(event) => setPurchasePlace([ev.id], r.product.id, event.target.value)}
                               placeholder="Где купить?"
-                              className={inputCls + " w-[130px] max-w-[42vw] py-1.5 text-[11px] sm:w-[180px] sm:text-[12px]"}
+                              className={inputCls + " w-full min-w-0 flex-1 py-1.5 text-[11px] sm:w-48 sm:flex-none sm:text-[12px]"}
                             />
-                            <button onClick={() => toggle("inStock", r.product.id)} className={`tap rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition-colors ${isStock ? "border-glacier/50 bg-glacier/15 text-glacier" : "border-line text-sage hover:text-glacier"}`}>есть на складе</button>
-                            <button onClick={() => toggle("bought", r.product.id)} className={`tap rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition-colors ${isBought ? "border-mint/50 bg-mint/15 text-mint" : "border-line text-sage hover:text-mint"}`}>куплено</button>
+                            <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+                              <ShoppingAmountInput label="Куплено" product={r.product} value={status.bought} max={Math.max(0, r.amount - status.inStock)} onChange={(amount) => setShoppingAmount([ev.id], r.product.id, "bought", amount)} />
+                              <ShoppingAmountInput label="На складе" product={r.product} value={status.inStock} max={Math.max(0, r.amount - status.bought)} onChange={(amount) => setShoppingAmount([ev.id], r.product.id, "inStock", amount)} />
+                              <ShoppingStatusActions
+                                requiredAmount={r.amount}
+                                boughtAmount={status.bought}
+                                inStockAmount={status.inStock}
+                                onChange={(field, amount) => setShoppingAmount([ev.id], r.product.id, field, amount)}
+                              />
+                            </div>
                           </div>
                         );
                       })}
