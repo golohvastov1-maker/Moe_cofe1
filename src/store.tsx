@@ -16,7 +16,7 @@ import type {
 } from "./types";
 import { DEFAULT_EVENT_TYPES, PRODUCT_CATEGORIES, isWeighed } from "./types";
 import { seedState } from "./data";
-import { getRemoteSyncEnabled, loadRemoteSnapshot, saveRemoteSnapshot } from "./sync";
+import { getRemoteSyncEnabled, loadRemoteSnapshot, saveRemoteSnapshot, SnapshotConflictError } from "./sync";
 import type { PriceRowInput } from "./utils";
 import { buildShopping, ceilPurchaseAmount, getAdditionalShoppingProduct, ingredientCost, round2, shoppingStatusAmount, todayISO, uid } from "./utils";
 
@@ -426,7 +426,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const mergedSnapshot = JSON.stringify(mergedState);
               if (mergedSnapshot !== remoteSnapshot) {
                 setSyncStatus("syncing");
-                const savedAt = await saveRemoteSnapshot(mergedState);
+                const savedAt = await saveRemoteSnapshot(mergedState, remote.updatedAt);
                 lastRemoteUpdatedAt.current = Date.parse(savedAt);
                 recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
                 setLastSyncedAt(savedAt);
@@ -452,7 +452,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
           } else {
             setSyncStatus("syncing");
-            const savedAt = await saveRemoteSnapshot(current);
+            const savedAt = await saveRemoteSnapshot(current, null);
             lastRemoteUpdatedAt.current = Date.parse(savedAt);
             recordSyncedSnapshot(currentSnapshot, currentSnapshot);
             setLastSyncedAt(savedAt);
@@ -483,7 +483,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const mergedSnapshot = JSON.stringify(mergedState);
             if (mergedSnapshot !== remoteSnapshot) {
               setSyncStatus("syncing");
-              const savedAt = await saveRemoteSnapshot(mergedState);
+              const savedAt = await saveRemoteSnapshot(mergedState, remote.updatedAt);
               lastRemoteUpdatedAt.current = Date.parse(savedAt);
               recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
               setLastSyncedAt(savedAt);
@@ -510,7 +510,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         } else if (!remote || isLocallyDirty) {
           setSyncStatus("syncing");
-          const savedAt = await saveRemoteSnapshot(current);
+          const savedAt = await saveRemoteSnapshot(current, remote?.updatedAt ?? null);
           lastRemoteUpdatedAt.current = Date.parse(savedAt);
           recordSyncedSnapshot(currentSnapshot, currentSnapshot);
           setLastSyncedAt(savedAt);
@@ -522,9 +522,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setSyncError(null);
         setSyncStatus("synced");
       } catch (error) {
-        console.error("Ошибка синхронизации с Supabase.", error);
-        setSyncError(error instanceof Error ? error.message : "Не удалось связаться с Supabase.");
-        setSyncStatus("error");
+        if (error instanceof SnapshotConflictError) {
+          setSyncError(null);
+          setSyncStatus("syncing");
+          syncRequested.current = true;
+        } else {
+          console.error("Ошибка синхронизации с Supabase.", error);
+          setSyncError(error instanceof Error ? error.message : "Не удалось связаться с Supabase.");
+          setSyncStatus("error");
+        }
       } finally {
         syncInProgress.current = false;
         if (!cancelled && syncRequested.current) {

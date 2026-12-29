@@ -15,6 +15,13 @@ export interface RemoteSnapshot {
   updatedAt: string;
 }
 
+export class SnapshotConflictError extends Error {
+  constructor() {
+    super("Облачная версия данных изменилась во время сохранения.");
+    this.name = "SnapshotConflictError";
+  }
+}
+
 let supabaseClient: SupabaseClient | null = null;
 
 function getEnvValue(name: string) {
@@ -63,28 +70,44 @@ export async function loadRemoteSnapshot(): Promise<RemoteSnapshot | null> {
   };
 }
 
-export async function saveRemoteSnapshot(state: AppState): Promise<string> {
+export async function saveRemoteSnapshot(state: AppState, expectedUpdatedAt: string | null): Promise<string> {
   const client = getSupabaseClient();
   if (!client) throw new Error("Синхронизация с Supabase не настроена.");
 
-  const { data, error } = await client
-    .from(SYNC_TABLE)
-    .upsert(
-      {
-        id: SYNC_ID,
-        payload: state,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "id" },
-    )
-    .select("updated_at")
-    .single();
+  const expectedTimestamp = expectedUpdatedAt === null ? null : Date.parse(expectedUpdatedAt);
+  if (expectedUpdatedAt !== null && Number.isNaN(expectedTimestamp)) {
+    throw new Error("Не удалось сохранить данные: некорректная версия облачной записи.");
+  }
+  const updatedAt = new Date(Math.max(Date.now(), (expectedTimestamp ?? 0) + 1)).toISOString();
+  const row = { id: SYNC_ID, payload: state, updated_at: updatedAt };
 
-  if (error) {
-    throw error;
+  if (expectedUpdatedAt === null) {
+    const { data, error } = await client
+      .from(SYNC_TABLE)
+      .insert(row)
+      .select("updated_at")
+      .maybeSingle();
+
+    if (error?.code === "23505") throw new SnapshotConflictError();
+    if (error) throw error;
+    if (!data) throw new Error("Supabase не подтвердил сохранение данных.");
+    return String(data.updated_at);
   }
 
-  return String(data.updated_at);
+  const { data, error } = await client
+    .from(SYNC_TABLE)
+    .update(row)
+    .eq("id", SYNC_ID)
+    .eq("updated_at", expectedUpdatedAt)
+    .select("updated_at")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (data) return String(data.updated_at);
+
+  const current = await loadRemoteSnapshot();
+  if (current && current.updatedAt !== expectedUpdatedAt) throw new SnapshotConflictError();
+  throw new Error("Не удалось сохранить данные в облако. Проверьте права доступа к записи app_state.");
 }
 
 export function getRemoteSyncEnabled(): boolean {
