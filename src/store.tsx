@@ -19,7 +19,7 @@ import { seedState } from "./data";
 import { getRemoteSyncEnabled, getSupabaseClient, loadRemoteSnapshot, saveRemoteSnapshot, SnapshotConflictError } from "./sync";
 import type { Session } from "@supabase/supabase-js";
 import type { PriceRowInput } from "./utils";
-import { buildShopping, ceilPurchaseAmount, getAdditionalShoppingProduct, ingredientCost, round2, shoppingStatusAmount, todayISO, uid } from "./utils";
+import { buildCombinedShoppingList, buildShopping, ceilPurchaseAmount, getAdditionalShoppingProduct, ingredientCost, round2, shoppingStatusAmount, todayISO, uid } from "./utils";
 
 const KEY = "moe-cafe-v8";
 const LEGACY_KEY = "moe-cafe-v7";
@@ -56,6 +56,9 @@ function normalize(raw: Partial<AppState>): AppState {
     ? raw.products.map((p) => ({
         ...p,
         category: p.category ?? "Прочие",
+        processingLossPercent: typeof p.processingLossPercent === "number" && Number.isFinite(p.processingLossPercent)
+          ? Math.min(99.99, Math.max(0, p.processingLossPercent))
+          : 0,
         netWeight: p.netWeight ?? null,
         packageContent: p.packageContent ?? (p.netWeight ? { amount: p.netWeight, unit: "г" } : null),
       }))
@@ -705,6 +708,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const products = existing
         ? s.products.map((x) => (x.id === p.id ? next : x))
         : [...s.products, next];
+      const combinedShoppingLists = s.combinedShoppingLists.map((list) => {
+        const events = s.events.filter((event) => list.eventIds.includes(event.id));
+        return events.length > 0
+          ? buildCombinedShoppingList(list.name, events, s.recipes, products, list, s.productCategories)
+          : list;
+      });
 
       let priceLog = s.priceLog;
       if (!existing || existing.price !== next.price) {
@@ -718,7 +727,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
         priceLog = [entry, ...s.priceLog].slice(0, 300);
       }
-      return { ...s, products, priceLog };
+      return { ...s, products, priceLog, combinedShoppingLists };
     });
   };
 

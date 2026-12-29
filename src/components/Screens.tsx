@@ -144,6 +144,7 @@ function ProductSheet({ open, onClose, editing, onSave }: { open: boolean; onClo
   const [unit, setUnit] = useState<Unit>("кг");
   const [category, setCategory] = useState<ProductCategory>("Прочие");
   const [price, setPrice] = useState("");
+  const [processingLoss, setProcessingLoss] = useState("0");
   const [contentAmount, setContentAmount] = useState("");
   const [contentUnit, setContentUnit] = useState<"г" | "мл" | "шт">("г");
   const piece = unit === "шт" || unit === "упак" || unit === "пучок" || unit === "зубчик";
@@ -152,12 +153,14 @@ function ProductSheet({ open, onClose, editing, onSave }: { open: boolean; onClo
       setName(editing?.name ?? ""); setUnit(editing?.unit ?? "кг");
       setCategory(editing?.category ?? "Прочие");
       setPrice(editing ? String(editing.price).replace(".", ",") : "");
+      setProcessingLoss(editing?.processingLossPercent ? String(editing.processingLossPercent).replace(".", ",") : "0");
       const content = editing ? productPackageContent(editing) : null;
       setContentAmount(content ? String(content.amount).replace(".", ",") : "");
       setContentUnit(content?.unit ?? "г");
     }
   }, [open, editing]);
   const priceN = parseNum(price);
+  const processingLossN = parseNum(processingLoss);
   const contentN = parseNum(contentAmount);
   const normalizedName = name.trim().toLocaleLowerCase("ru").replace(/\s+/g, " ");
   const duplicate = normalizedName
@@ -166,14 +169,14 @@ function ProductSheet({ open, onClose, editing, onSave }: { open: boolean; onClo
         product.name.trim().toLocaleLowerCase("ru").replace(/\s+/g, " ") === normalizedName,
       )
     : undefined;
-  const valid = name.trim().length > 0 && priceN > 0 && !duplicate;
+  const valid = name.trim().length > 0 && priceN > 0 && processingLossN >= 0 && processingLossN <= 99.99 && !duplicate;
   const used = editing ? usageInRecipes(editing.id) : 0;
   const history = editing ? state.priceLog.filter((l) => l.productId === editing.id).slice(0, 5) : [];
   const save = () => {
     if (!valid) return;
     const packageContentAmount = contentUnit === "шт" ? Math.round(contentN) : round2(contentN);
     const packageContent = piece && packageContentAmount > 0 ? { amount: packageContentAmount, unit: contentUnit } : null;
-    onSave({ id: editing?.id ?? uid(), name: name.trim(), unit, category, price: round2(priceN), netWeight: packageContent?.unit === "г" ? packageContent.amount : null, packageContent, updatedAt: editing?.updatedAt ?? todayISO() });
+    onSave({ id: editing?.id ?? uid(), name: name.trim(), unit, category, price: round2(priceN), processingLossPercent: Math.min(99.99, round2(processingLossN)), netWeight: packageContent?.unit === "г" ? packageContent.amount : null, packageContent, updatedAt: editing?.updatedAt ?? todayISO() });
     toast(editing ? "Продукт обновлён" : "Продукт добавлен");
     onClose();
   };
@@ -205,6 +208,10 @@ function ProductSheet({ open, onClose, editing, onSave }: { open: boolean; onClo
         <Field label="Категория"><div className="flex flex-wrap gap-1.5">{state.productCategories.map((c) => (<button key={c} onClick={() => setCategory(c)} className={`tap rounded-full border px-3 py-1.5 text-[11.5px] font-semibold transition-colors ${category === c ? "" : "border-line bg-pine-700 text-sage hover:text-cream"}`} style={category === c ? { borderColor: productCatColor(c), background: `${productCatColor(c)}1f`, color: productCatColor(c) } : undefined}>{c}</button>))}</div></Field>
         <Field label="Единица измерения" hint={`цена за 1 ${unit}`}><div className="grid grid-cols-3 gap-2">{UNITS.map((u) => (<button key={u} onClick={() => setUnit(u)} className={`tap rounded-[11px] border py-2 text-[13px] font-semibold transition-colors ${u === unit ? "border-saffron bg-saffron text-pine-950" : "border-line bg-pine-700 text-sage hover:text-cream"}`}>{u}</button>))}</div></Field>
         {piece && (<Field label="Содержимое 1 единицы" hint="Можно указать массу, объём или количество штук — это позволит вводить рецепт в соответствующих единицах."><div className="grid min-w-0 grid-cols-[minmax(0,1fr)_5rem] gap-2"><input type="text" value={contentAmount} onChange={(e) => setContentAmount(e.target.value)} placeholder="Например, 900" inputMode="decimal" className={inputCls + " min-w-0 font-display font-semibold"} /><select value={contentUnit} onChange={(e) => setContentUnit(e.target.value as "г" | "мл" | "шт")} className={selectCls + " min-w-0 shrink-0"} style={{ width: "5rem" }}><option value="г">г</option><option value="мл">мл</option><option value="шт">шт</option></select></div>{contentN > 0 && (<span className="mt-1.5 block text-[11.5px] text-mint">1 {unit} = {fmtNum(contentN)} {contentUnit}</span>)}</Field>)}
+        <Field label="Норма потерь при обработке, %" hint="В рецепте указывается чистый (конечный) объём. Для закупки количество увеличивается по формуле: объём рецепта ÷ (1 − потери / 100). Например, 20% потерь: для 800 г потребуется купить 1 кг.">
+          <input type="text" value={processingLoss} onChange={(event) => setProcessingLoss(event.target.value)} placeholder="0" inputMode="decimal" maxLength={5} aria-invalid={processingLossN < 0 || processingLossN > 99.99} className={inputCls + " max-w-[180px] font-display font-semibold"} />
+          {(processingLossN < 0 || processingLossN > 99.99) && <span className="mt-1.5 block text-[11.5px] text-coral" role="alert">Укажите значение от 0 до 99,99%.</span>}
+        </Field>
         <Field label="Цена"><div className="relative"><input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" inputMode="decimal" className={inputCls + " pr-10 font-display font-semibold"} /><span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 font-display text-[13px] font-bold text-saffron">₽</span></div>{priceN > 0 && (<span className="mt-1.5 block text-[11.5px] text-mint">{fmtMoney(priceN)} за 1 {unit}</span>)}</Field>
         {history.length > 0 && (<div><p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-sage"><IcClock size={13} /> История цены</p><div className="space-y-1.5">{history.map((h) => { const up = h.oldPrice !== null && h.newPrice > h.oldPrice; const down = h.oldPrice !== null && h.newPrice < h.oldPrice; return (<div key={h.id} className="flex items-center justify-between rounded-[10px] border border-line bg-pine-700/60 px-3 py-2 text-[12.5px]"><span className="text-sage">{fmtDateShort(h.date)}</span><span className={up ? "font-semibold text-coral" : down ? "font-semibold text-mint" : "text-sage"}>{h.oldPrice === null ? "создание" : `${fmtMoney(h.oldPrice)} →`} <span className="font-display font-bold text-cream">{fmtMoney(h.newPrice)}</span></span></div>); })}</div></div>)}
       </div>

@@ -125,6 +125,11 @@ export const ingredientCost = (row: IngredientRow, products: Product[]): number 
   return row.amount * p.price;
 };
 
+export const purchaseAmountWithProcessingLoss = (product: Product, usableAmount: number): number => {
+  const lossPercent = Math.min(99.99, Math.max(0, product.processingLossPercent ?? 0));
+  return Math.max(0, usableAmount) / (1 - lossPercent / 100);
+};
+
 export const amountLabel = (amount: number, unit: Unit): string => {
   if (isWeighed(unit) && amount >= 1000) {
     return `${fmtNum(amount / 1000)} ${unit}`;
@@ -341,7 +346,7 @@ export function buildShopping(
   products: Product[],
   categories: string[] = PRODUCT_CATEGORIES,
 ): ShoppingRow[] {
-  const map = new Map<string, { amount: number; clientAmount: number; notes: string[]; dishes: Map<string, number> }>();
+  const map = new Map<string, { amount: number; additionalAmount: number; clientAmount: number; notes: string[]; dishes: Map<string, number> }>();
   for (const dish of ev.dishes) {
     const recipe = recipes.find((r) => r.id === dish.recipeId);
     if (!recipe || recipe.portions <= 0) continue;
@@ -350,7 +355,7 @@ export function buildShopping(
     for (const row of rows) {
       if (row.toTaste) continue;
       const existing = map.get(row.productId);
-      const entry = existing ?? { amount: 0, clientAmount: 0, notes: [], dishes: new Map<string, number>() };
+      const entry = existing ?? { amount: 0, additionalAmount: 0, clientAmount: 0, notes: [], dishes: new Map<string, number>() };
       const totalAmount = row.amount * k;
       if (row.clientProvided) {
         entry.clientAmount += totalAmount;
@@ -366,8 +371,8 @@ export function buildShopping(
   for (const item of ev.additionalShoppingItems ?? []) {
     const product = getAdditionalShoppingProduct(item, products);
     if (!product) continue;
-    const entry = map.get(product.id) ?? { amount: 0, clientAmount: 0, notes: [], dishes: new Map<string, number>() };
-    entry.amount += item.amount;
+    const entry = map.get(product.id) ?? { amount: 0, additionalAmount: 0, clientAmount: 0, notes: [], dishes: new Map<string, number>() };
+    entry.additionalAmount += item.amount;
     entry.dishes.set("Дополнительная закупка", (entry.dishes.get("Дополнительная закупка") ?? 0) + item.amount);
     map.set(product.id, entry);
   }
@@ -376,15 +381,16 @@ export function buildShopping(
     const product = products.find((p) => p.id === pid)
       ?? (ev.additionalShoppingItems ?? []).map((item) => getAdditionalShoppingProduct(item, products)).find((item) => item?.id === pid);
     if (product) {
+      const requiredPurchaseAmount = purchaseAmountWithProcessingLoss(product, entry.amount) + entry.additionalAmount;
       const usedInDishes = Array.from(entry.dishes.entries()).map(([name, amount]) => ({
         name,
         amount: isWeighed(product.unit) ? amountLabel(amount, product.unit) : pieceAmountLabel(product, amount),
       }));
       out.push({
         product,
-        amount: isWeighed(product.unit) ? entry.amount : ceilPurchaseAmount(entry.amount),
-        requiredAmount: entry.amount,
-        cost: ingredientCost({ productId: pid, amount: isWeighed(product.unit) ? entry.amount : ceilPurchaseAmount(entry.amount) }, [product, ...products]),
+        amount: isWeighed(product.unit) ? requiredPurchaseAmount : ceilPurchaseAmount(requiredPurchaseAmount),
+        requiredAmount: requiredPurchaseAmount,
+        cost: ingredientCost({ productId: pid, amount: isWeighed(product.unit) ? requiredPurchaseAmount : ceilPurchaseAmount(requiredPurchaseAmount) }, [product, ...products]),
         clientAmount: entry.clientAmount,
         clientNotes: entry.notes.length > 0 ? entry.notes.join("; ") : undefined,
         usedInDishes,
@@ -425,7 +431,7 @@ export function buildMultiShopping(
   products: Product[],
   categories: string[] = PRODUCT_CATEGORIES,
 ): MultiShoppingRow[] {
-  const map = new Map<string, { amount: number; perEvent: Map<string, number> }>();
+  const map = new Map<string, { perEvent: Map<string, { recipeAmount: number; additionalAmount: number }> }>();
   const additionalProducts = new Map<string, Product>();
   for (const ev of events) {
     for (const dish of ev.dishes) {
@@ -434,14 +440,15 @@ export function buildMultiShopping(
       const k = dish.portions / recipe.portions;
       const rows = dish.overrides ?? recipe.ingredients;
       for (const row of rows) {
-        if (row.toTaste) continue;
+        if (row.clientProvided || row.toTaste) continue;
         let entry = map.get(row.productId);
         if (!entry) {
-          entry = { amount: 0, perEvent: new Map() };
+          entry = { perEvent: new Map() };
           map.set(row.productId, entry);
         }
-        entry.amount += row.amount * k;
-        entry.perEvent.set(ev.id, (entry.perEvent.get(ev.id) ?? 0) + row.amount * k);
+        const eventAmount = entry.perEvent.get(ev.id) ?? { recipeAmount: 0, additionalAmount: 0 };
+        eventAmount.recipeAmount += row.amount * k;
+        entry.perEvent.set(ev.id, eventAmount);
       }
     }
     for (const item of ev.additionalShoppingItems ?? []) {
@@ -451,26 +458,35 @@ export function buildMultiShopping(
       additionalProducts.set(productId, product);
       let entry = map.get(productId);
       if (!entry) {
-        entry = { amount: 0, perEvent: new Map() };
+        entry = { perEvent: new Map() };
         map.set(productId, entry);
       }
-      entry.amount += item.amount;
-      entry.perEvent.set(ev.id, (entry.perEvent.get(ev.id) ?? 0) + item.amount);
+      const eventAmount = entry.perEvent.get(ev.id) ?? { recipeAmount: 0, additionalAmount: 0 };
+      eventAmount.additionalAmount += item.amount;
+      entry.perEvent.set(ev.id, eventAmount);
     }
   }
   const out: MultiShoppingRow[] = [];
   for (const [pid, entry] of map) {
     const product = products.find((p) => p.id === pid) ?? additionalProducts.get(pid);
     if (!product) continue;
+    const requiredAmount = Array.from(entry.perEvent.values()).reduce(
+      (sum, eventAmount) => sum + purchaseAmountWithProcessingLoss(product, eventAmount.recipeAmount) + eventAmount.additionalAmount,
+      0,
+    );
+    const amount = Array.from(entry.perEvent.values()).reduce((sum, eventAmount) => {
+      const purchaseAmount = purchaseAmountWithProcessingLoss(product, eventAmount.recipeAmount) + eventAmount.additionalAmount;
+      return sum + (isWeighed(product.unit) ? purchaseAmount : ceilPurchaseAmount(purchaseAmount));
+    }, 0);
     out.push({
       product,
-      amount: isWeighed(product.unit) ? entry.amount : ceilPurchaseAmount(entry.amount),
-      requiredAmount: entry.amount,
-      cost: ingredientCost({ productId: pid, amount: isWeighed(product.unit) ? entry.amount : ceilPurchaseAmount(entry.amount) }, [product, ...products]),
-      perEvent: [...entry.perEvent.entries()].map(([eventId, amount]) => ({
+      amount,
+      requiredAmount,
+      cost: ingredientCost({ productId: pid, amount }, [product, ...products]),
+      perEvent: [...entry.perEvent.entries()].map(([eventId, eventAmount]) => ({
         eventId,
         eventName: events.find((ev) => ev.id === eventId)?.name ?? "",
-        amount,
+        amount: eventAmount.recipeAmount + eventAmount.additionalAmount,
       })),
     });
   }
@@ -496,9 +512,7 @@ export function buildCombinedShoppingList(
   
   // Собираем данные по всем продуктам
   const productMap = new Map<string, {
-    amount: number;
-    cost: number;
-    eventAmounts: Map<string, number>;
+    eventAmounts: Map<string, { recipeAmount: number; additionalAmount: number }>;
     usedIn: Map<string, { eventName: string; dishes: Map<string, number> }>;
   }>();
   const additionalProducts = new Map<string, Product>();
@@ -521,13 +535,13 @@ export function buildCombinedShoppingList(
         
         let entry = productMap.get(row.productId);
         if (!entry) {
-          entry = { amount: 0, cost: 0, eventAmounts: new Map(), usedIn: new Map() };
+          entry = { eventAmounts: new Map(), usedIn: new Map() };
           productMap.set(row.productId, entry);
         }
         
-        entry.amount += totalAmount;
-        entry.eventAmounts.set(ev.id, (entry.eventAmounts.get(ev.id) ?? 0) + totalAmount);
-        entry.cost += ingredientCost({ productId: row.productId, amount: totalAmount }, products);
+        const eventAmount = entry.eventAmounts.get(ev.id) ?? { recipeAmount: 0, additionalAmount: 0 };
+        eventAmount.recipeAmount += totalAmount;
+        entry.eventAmounts.set(ev.id, eventAmount);
         
         let eventEntry = entry.usedIn.get(ev.id);
         if (!eventEntry) {
@@ -546,12 +560,12 @@ export function buildCombinedShoppingList(
       additionalProducts.set(productId, product);
       let entry = productMap.get(productId);
       if (!entry) {
-        entry = { amount: 0, cost: 0, eventAmounts: new Map(), usedIn: new Map() };
+        entry = { eventAmounts: new Map(), usedIn: new Map() };
         productMap.set(productId, entry);
       }
-      entry.amount += item.amount;
-      entry.eventAmounts.set(ev.id, (entry.eventAmounts.get(ev.id) ?? 0) + item.amount);
-      entry.cost += ingredientCost({ productId, amount: item.amount }, [product, ...products]);
+      const eventAmount = entry.eventAmounts.get(ev.id) ?? { recipeAmount: 0, additionalAmount: 0 };
+      eventAmount.additionalAmount += item.amount;
+      entry.eventAmounts.set(ev.id, eventAmount);
       let eventEntry = entry.usedIn.get(ev.id);
       if (!eventEntry) {
         eventEntry = { eventName: ev.name, dishes: new Map() };
@@ -578,17 +592,24 @@ export function buildCombinedShoppingList(
         amount,
       })),
     }));
-    const amount = isWeighed(product.unit)
-      ? data.amount
-      : Array.from(data.eventAmounts.values()).reduce((sum, eventAmount) => sum + ceilPurchaseAmount(eventAmount), 0);
+    const requiredAmount = Array.from(data.eventAmounts.values()).reduce(
+      (sum, eventAmount) => sum + purchaseAmountWithProcessingLoss(product, eventAmount.recipeAmount) + eventAmount.additionalAmount,
+      0,
+    );
+    const amount = Array.from(data.eventAmounts.values()).reduce((sum, eventAmount) => {
+      const purchaseAmount = purchaseAmountWithProcessingLoss(product, eventAmount.recipeAmount) + eventAmount.additionalAmount;
+      return sum + (isWeighed(product.unit) ? purchaseAmount : ceilPurchaseAmount(purchaseAmount));
+    }, 0);
     const boughtAmount = Array.from(data.eventAmounts.entries()).reduce((sum, [eventId, eventAmount]) => {
       const event = events.find((entry) => entry.id === eventId);
-      const required = isWeighed(product.unit) ? eventAmount : ceilPurchaseAmount(eventAmount);
+      const exactAmount = purchaseAmountWithProcessingLoss(product, eventAmount.recipeAmount) + eventAmount.additionalAmount;
+      const required = isWeighed(product.unit) ? exactAmount : ceilPurchaseAmount(exactAmount);
       return sum + (event ? shoppingStatusAmount(event, productId, "bought", required) : 0);
     }, 0);
     const inStockAmount = Array.from(data.eventAmounts.entries()).reduce((sum, [eventId, eventAmount]) => {
       const event = events.find((entry) => entry.id === eventId);
-      const required = isWeighed(product.unit) ? eventAmount : ceilPurchaseAmount(eventAmount);
+      const exactAmount = purchaseAmountWithProcessingLoss(product, eventAmount.recipeAmount) + eventAmount.additionalAmount;
+      const required = isWeighed(product.unit) ? exactAmount : ceilPurchaseAmount(exactAmount);
       return sum + (event ? shoppingStatusAmount(event, productId, "inStock", required) : 0);
     }, 0);
     
@@ -596,7 +617,7 @@ export function buildCombinedShoppingList(
       productId,
       ...(products.some((entry) => entry.id === productId) ? {} : { customProduct: product }),
       amount,
-      requiredAmount: data.amount,
+      requiredAmount,
       cost: ingredientCost({ productId, amount }, [product, ...products]),
       boughtAmount: Math.min(amount, boughtAmount),
       inStockAmount: Math.min(amount, inStockAmount),

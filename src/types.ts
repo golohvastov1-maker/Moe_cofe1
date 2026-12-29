@@ -150,6 +150,7 @@ export interface Product {
   unit: Unit;
   category: ProductCategory;
   price: number;
+  processingLossPercent?: number;
   netWeight: number | null;
   packageContent?: { amount: number; unit: "г" | "мл" | "шт" } | null;
   updatedAt: string;
