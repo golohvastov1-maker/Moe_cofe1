@@ -7,8 +7,7 @@ declare global {
   }
 }
 
-export const SYNC_ID = "shared";
-export const SYNC_TABLE = "app_state";
+export const SYNC_TABLE = "user_app_state";
 
 export interface RemoteSnapshot {
   state: AppState;
@@ -38,22 +37,22 @@ export function getSupabaseClient(): SupabaseClient | null {
 
   supabaseClient = createClient(url, key, {
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
     },
   });
   return supabaseClient;
 }
 
-export async function loadRemoteSnapshot(): Promise<RemoteSnapshot | null> {
+export async function loadRemoteSnapshot(userId: string): Promise<RemoteSnapshot | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
   const { data, error } = await client
     .from(SYNC_TABLE)
     .select("payload, updated_at")
-    .eq("id", SYNC_ID)
+    .eq("user_id", userId)
     .maybeSingle();
 
   if (error) {
@@ -70,7 +69,7 @@ export async function loadRemoteSnapshot(): Promise<RemoteSnapshot | null> {
   };
 }
 
-export async function saveRemoteSnapshot(state: AppState, expectedUpdatedAt: string | null): Promise<string> {
+export async function saveRemoteSnapshot(userId: string, state: AppState, expectedUpdatedAt: string | null): Promise<string> {
   const client = getSupabaseClient();
   if (!client) throw new Error("Синхронизация с Supabase не настроена.");
 
@@ -79,7 +78,7 @@ export async function saveRemoteSnapshot(state: AppState, expectedUpdatedAt: str
     throw new Error("Не удалось сохранить данные: некорректная версия облачной записи.");
   }
   const updatedAt = new Date(Math.max(Date.now(), (expectedTimestamp ?? 0) + 1)).toISOString();
-  const row = { id: SYNC_ID, payload: state, updated_at: updatedAt };
+  const row = { user_id: userId, payload: state, updated_at: updatedAt };
 
   if (expectedUpdatedAt === null) {
     const { data, error } = await client
@@ -97,7 +96,7 @@ export async function saveRemoteSnapshot(state: AppState, expectedUpdatedAt: str
   const { data, error } = await client
     .from(SYNC_TABLE)
     .update(row)
-    .eq("id", SYNC_ID)
+    .eq("user_id", userId)
     .eq("updated_at", expectedUpdatedAt)
     .select("updated_at")
     .maybeSingle();
@@ -105,9 +104,9 @@ export async function saveRemoteSnapshot(state: AppState, expectedUpdatedAt: str
   if (error) throw error;
   if (data) return String(data.updated_at);
 
-  const current = await loadRemoteSnapshot();
+  const current = await loadRemoteSnapshot(userId);
   if (current && current.updatedAt !== expectedUpdatedAt) throw new SnapshotConflictError();
-  throw new Error("Не удалось сохранить данные в облако. Проверьте права доступа к записи app_state.");
+  throw new Error("Не удалось сохранить данные в облако. Проверьте права доступа к таблице user_app_state.");
 }
 
 export function getRemoteSyncEnabled(): boolean {

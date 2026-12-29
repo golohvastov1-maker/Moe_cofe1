@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import type { CategoryInfo, Product, ProductCategory, Unit } from "../types";
 import { UNITS, amountUnitLabel, productCatColor } from "../types";
 import { useStore } from "../store";
@@ -345,11 +346,39 @@ function ServiceSheet({ open, onClose, editing }: { open: boolean; onClose: () =
 
 // ===== REQUISITES SCREEN =====
 export function RequisitesScreen() {
-  const { state, saveRequisites } = useStore();
+  const { state, saveRequisites, authUser, authReady, authBusy, authAvailable, signIn, signUp, signOut } = useStore();
   const toast = useToast();
   const [form, setForm] = useState({ ...state.requisites });
   const [saved, setSaved] = useState(false);
+  const [authMode, setAuthMode] = useState<"signIn" | "signUp">("signIn");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
   const handleSave = () => { saveRequisites(form); setSaved(true); toast("Реквизиты сохранены"); setTimeout(() => setSaved(false), 2000); };
+  const handleAuth = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAuthMessage("");
+    try {
+      if (authMode === "signUp") {
+        const confirmationRequired = await signUp(email.trim(), password);
+        setAuthMessage(confirmationRequired ? "Аккаунт создан. Подтвердите адрес электронной почты по ссылке из письма." : "Аккаунт создан и выполнен вход.");
+      } else {
+        await signIn(email.trim(), password);
+        setAuthMessage("Вход выполнен.");
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Не удалось выполнить запрос авторизации.");
+    }
+  };
+  const handleSignOut = async () => {
+    setAuthMessage("");
+    try {
+      await signOut();
+      setAuthMessage("Вы вышли из аккаунта. Данные на этом устройстве сохранены локально.");
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Не удалось выйти из аккаунта.");
+    }
+  };
   const hasChanges = form.org !== state.requisites.org || form.inn !== state.requisites.inn || form.address !== state.requisites.address || form.phone !== state.requisites.phone || form.account !== state.requisites.account;
   return (
     <section className="px-5 pb-8 pt-6 md:px-8">
@@ -357,6 +386,44 @@ export function RequisitesScreen() {
         <div><h1 className="font-display text-[26px] leading-none text-cream">Реквизиты</h1><p className="mt-2 text-[13px] text-sage">Данные вашей организации для печати в документах</p></div>
       </header>
       <div className="mt-6 max-w-[700px] space-y-5">
+        <div className="reveal rounded-[16px] border border-line bg-pine-800 p-5">
+          <h2 className="font-display text-[16px] font-bold text-cream">Аккаунт и синхронизация</h2>
+          {!authAvailable ? (
+            <p className="mt-2 text-[12px] leading-relaxed text-sage">Авторизация не настроена. Приложение сохраняет данные только в этом браузере.</p>
+          ) : !authReady ? (
+            <p className="mt-2 text-[12px] text-sage">Проверяем сессию и загружаем данные…</p>
+          ) : authUser ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[12px] text-sage">Вы вошли как</p>
+                <p className="break-all text-[14px] font-semibold text-cream">{authUser.email}</p>
+                <p className="mt-1 text-[11px] text-sage">Данные аккаунта хранятся отдельно и синхронизируются между вашими устройствами.</p>
+              </div>
+              <button type="button" onClick={() => void handleSignOut()} disabled={authBusy} className="tap shrink-0 rounded-[12px] border border-line px-4 py-2.5 text-[12px] font-semibold text-sage hover:text-cream disabled:opacity-50">
+                {authBusy ? "Подождите…" : "Выйти"}
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(event) => void handleAuth(event)} className="mt-3 space-y-3">
+              <p className="text-[12px] leading-relaxed text-sage">Без входа данные остаются только на этом устройстве. При первом входе локальные данные загрузятся в аккаунт, если в нём ещё нет данных.</p>
+              <Field label="Электронная почта">
+                <input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} className={inputCls} placeholder="name@example.com" />
+              </Field>
+              <Field label="Пароль" hint={authMode === "signUp" ? "Не менее 6 символов" : undefined}>
+                <input type="password" autoComplete={authMode === "signUp" ? "new-password" : "current-password"} minLength={authMode === "signUp" ? 6 : undefined} required value={password} onChange={(event) => setPassword(event.target.value)} className={inputCls} />
+              </Field>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="submit" disabled={authBusy} className="tap rounded-[12px] bg-gradient-to-br from-saffron to-amber-500 px-5 py-2.5 font-display text-[12px] font-bold text-pine-950 disabled:opacity-50">
+                  {authBusy ? "Подождите…" : authMode === "signUp" ? "Создать аккаунт" : "Войти"}
+                </button>
+                <button type="button" disabled={authBusy} onClick={() => { setAuthMode(authMode === "signIn" ? "signUp" : "signIn"); setAuthMessage(""); }} className="tap rounded-[12px] border border-line px-4 py-2.5 text-[12px] font-semibold text-sage hover:text-cream disabled:opacity-50">
+                  {authMode === "signIn" ? "Создать аккаунт" : "Уже есть аккаунт? Войти"}
+                </button>
+              </div>
+            </form>
+          )}
+          {authMessage && <p className="mt-3 break-words text-[12px] text-glacier" role="status" aria-live="polite">{authMessage}</p>}
+        </div>
         <div className="reveal rounded-[16px] border border-line bg-pine-800 p-5"><Field label="Название организации"><input value={form.org} onChange={(e) => setForm({ ...form, org: e.target.value })} placeholder="ООО «Ромашка» или ИП Иванов И.И." className={inputCls} /></Field></div>
         <div className="reveal grid gap-5 min-[500px]:grid-cols-2">
           <div className="rounded-[16px] border border-line bg-pine-800 p-5"><Field label="ИНН"><input value={form.inn} onChange={(e) => setForm({ ...form, inn: e.target.value })} placeholder="1234567890" className={inputCls} /></Field></div>

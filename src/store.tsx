@@ -16,36 +16,36 @@ import type {
 } from "./types";
 import { DEFAULT_EVENT_TYPES, PRODUCT_CATEGORIES, isWeighed } from "./types";
 import { seedState } from "./data";
-import { getRemoteSyncEnabled, loadRemoteSnapshot, saveRemoteSnapshot, SnapshotConflictError } from "./sync";
+import { getRemoteSyncEnabled, getSupabaseClient, loadRemoteSnapshot, saveRemoteSnapshot, SnapshotConflictError } from "./sync";
+import type { Session } from "@supabase/supabase-js";
 import type { PriceRowInput } from "./utils";
 import { buildShopping, ceilPurchaseAmount, getAdditionalShoppingProduct, ingredientCost, round2, shoppingStatusAmount, todayISO, uid } from "./utils";
 
 const KEY = "moe-cafe-v8";
 const LEGACY_KEY = "moe-cafe-v7";
 const SYNC_BASELINE_KEY = "moe-cafe-v8-synced";
+const localUserKey = (userId: string) => `${KEY}-user-${userId}`;
+const syncBaselineKey = (userId: string) => `${SYNC_BASELINE_KEY}-${userId}`;
 export type SyncStatus = "local" | "connecting" | "synced" | "syncing" | "error";
 
-function readSyncBaseline(): AppState | null {
+function readLocalSnapshot(key: string): AppState | null {
   try {
-    const raw = localStorage.getItem(SYNC_BASELINE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) return normalize(JSON.parse(raw) as Partial<AppState>);
   } catch (error) {
-    console.error("Не удалось загрузить последнюю синхронизированную копию.", error);
+    console.error(`Не удалось загрузить данные из ${key}.`, error);
   }
   return null;
 }
 
+function readSyncBaseline(key = SYNC_BASELINE_KEY): AppState | null {
+  return readLocalSnapshot(key);
+}
+
 function readLocal(): AppState {
   for (const key of [KEY, LEGACY_KEY]) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<AppState>;
-        return normalize(parsed);
-      }
-    } catch (error) {
-      console.error(`Не удалось загрузить данные из ${key}.`, error);
-    }
+    const snapshot = readLocalSnapshot(key);
+    if (snapshot) return snapshot;
   }
   return seedState;
 }
@@ -322,6 +322,13 @@ interface StoreApi {
   syncStatus: SyncStatus;
   lastSyncedAt: string | null;
   syncError: string | null;
+  authUser: Session["user"] | null;
+  authReady: boolean;
+  authBusy: boolean;
+  authAvailable: boolean;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string) => Promise<boolean>;
+  signOut: () => Promise<void>;
   retrySync: () => void;
   saveProduct: (p: Product) => void;
   deleteProduct: (id: string) => void;
@@ -359,29 +366,35 @@ const Ctx = createContext<StoreApi | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(() => readLocal());
+  const [authSession, setAuthSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!getRemoteSyncEnabled());
+  const [authBusy, setAuthBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     getRemoteSyncEnabled() ? "connecting" : "local",
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const latestState = useRef(state);
-  const [initialSyncBaseline] = useState(readSyncBaseline);
+  const activeAuthUserId = authSession?.user.id ?? null;
+  const activeStorageKey = useRef(KEY);
+  const initialSyncBaseline = useRef<AppState | null>(null);
+  const hasAccountLocalSnapshot = useRef(false);
+  const preparedAuthUserId = useRef<string | null>(null);
   const lastSyncedState = useRef<string | null>(null);
   const lastRemoteUpdatedAt = useRef(0);
   const syncInitialized = useRef(!getRemoteSyncEnabled());
-  const syncInProgress = useRef(false);
-  const syncRequested = useRef(false);
   const syncNow = useRef<(() => Promise<void>) | null>(null);
   const saveTimer = useRef<number | null>(null);
   latestState.current = state;
 
   const recordSyncedSnapshot = (snapshot: string, expectedCurrentSnapshot: string) => {
     lastSyncedState.current = snapshot;
+    hasAccountLocalSnapshot.current = true;
     try {
       if (JSON.stringify(latestState.current) === expectedCurrentSnapshot) {
-        localStorage.setItem(KEY, snapshot);
+        localStorage.setItem(activeStorageKey.current, snapshot);
       }
-      localStorage.setItem(SYNC_BASELINE_KEY, snapshot);
+      if (activeAuthUserId) localStorage.setItem(syncBaselineKey(activeAuthUserId), snapshot);
     } catch (error) {
       console.error("Не удалось сохранить последнюю синхронизированную копию.", error);
       window.dispatchEvent(new CustomEvent("moe-cafe-storage-error"));
@@ -389,19 +402,76 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) {
+      setAuthReady(true);
+      return;
+    }
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      const nextUserId = session?.user.id ?? null;
+      if (nextUserId !== preparedAuthUserId.current) setAuthReady(false);
+      setAuthSession(session);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (preparedAuthUserId.current === activeAuthUserId && authReady) return;
+    preparedAuthUserId.current = activeAuthUserId;
+
+    if (activeAuthUserId) {
+      const accountState = readLocalSnapshot(localUserKey(activeAuthUserId));
+      activeStorageKey.current = localUserKey(activeAuthUserId);
+      syncInitialized.current = false;
+      const baseline = readSyncBaseline(syncBaselineKey(activeAuthUserId));
+      initialSyncBaseline.current = baseline;
+      hasAccountLocalSnapshot.current = accountState !== null && baseline !== null;
+      if (accountState) setState(accountState);
+      else setState(readLocal());
+      setLastSyncedAt(null);
+      setSyncError(null);
+    } else {
+      activeStorageKey.current = KEY;
+      initialSyncBaseline.current = readSyncBaseline();
+      hasAccountLocalSnapshot.current = false;
+      setState(readLocal());
+      setLastSyncedAt(null);
+      setSyncError(null);
+      setSyncStatus("local");
+    }
+    setAuthReady(true);
+  }, [activeAuthUserId, authReady]);
+
+  useEffect(() => {
+    if (!authReady) {
+      syncNow.current = null;
+      return;
+    }
+    if (!activeAuthUserId || !getRemoteSyncEnabled()) {
+      syncInitialized.current = true;
+      syncNow.current = null;
+      if (!activeAuthUserId) setSyncStatus("local");
+      return;
+    }
+
+    lastSyncedState.current = null;
+    lastRemoteUpdatedAt.current = 0;
+    syncInitialized.current = false;
     let cancelled = false;
+    let syncInProgress = false;
+    let syncRequested = false;
 
     const synchronize = async () => {
-      if (cancelled || !getRemoteSyncEnabled()) return;
-      if (syncInProgress.current) {
-        syncRequested.current = true;
+      if (cancelled) return;
+      if (syncInProgress) {
+        syncRequested = true;
         return;
       }
-      syncInProgress.current = true;
+      syncInProgress = true;
       if (!syncInitialized.current) setSyncStatus("connecting");
 
       try {
-        const remote = await loadRemoteSnapshot();
+        const remote = await loadRemoteSnapshot(activeAuthUserId);
         if (cancelled) return;
 
         const current = latestState.current;
@@ -416,17 +486,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
             const remoteState = normalize(remote.state);
             const remoteSnapshot = JSON.stringify(remoteState);
-            const baseline = initialSyncBaseline ?? remoteState;
-            const localHasUnsyncedChanges = initialSyncBaseline
-              ? !snapshotsEqual(current, initialSyncBaseline)
-              : !snapshotsEqual(current, baseline);
+            const baseline = initialSyncBaseline.current;
+            const localHasUnsyncedChanges = hasAccountLocalSnapshot.current && (
+              baseline ? !snapshotsEqual(current, baseline) : !snapshotsEqual(current, remoteState)
+            );
 
             if (localHasUnsyncedChanges) {
-              const mergedState = mergeConcurrentState(baseline, current, remoteState);
+              const mergedState = mergeConcurrentState(baseline ?? remoteState, current, remoteState);
               const mergedSnapshot = JSON.stringify(mergedState);
               if (mergedSnapshot !== remoteSnapshot) {
                 setSyncStatus("syncing");
-                const savedAt = await saveRemoteSnapshot(mergedState, remote.updatedAt);
+                const savedAt = await saveRemoteSnapshot(activeAuthUserId, mergedState, remote.updatedAt);
+                if (cancelled) return;
                 lastRemoteUpdatedAt.current = Date.parse(savedAt);
                 recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
                 setLastSyncedAt(savedAt);
@@ -452,7 +523,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
           } else {
             setSyncStatus("syncing");
-            const savedAt = await saveRemoteSnapshot(current, null);
+            const savedAt = await saveRemoteSnapshot(activeAuthUserId, current, null);
+            if (cancelled) return;
             lastRemoteUpdatedAt.current = Date.parse(savedAt);
             recordSyncedSnapshot(currentSnapshot, currentSnapshot);
             setLastSyncedAt(savedAt);
@@ -478,12 +550,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (isLocallyDirty) {
             const baseState = lastSyncedState.current
               ? normalize(JSON.parse(lastSyncedState.current) as Partial<AppState>)
-              : (initialSyncBaseline ?? remoteState);
+              : (initialSyncBaseline.current ?? remoteState);
             const mergedState = mergeConcurrentState(baseState, current, remoteState);
             const mergedSnapshot = JSON.stringify(mergedState);
             if (mergedSnapshot !== remoteSnapshot) {
               setSyncStatus("syncing");
-              const savedAt = await saveRemoteSnapshot(mergedState, remote.updatedAt);
+              const savedAt = await saveRemoteSnapshot(activeAuthUserId, mergedState, remote.updatedAt);
+              if (cancelled) return;
               lastRemoteUpdatedAt.current = Date.parse(savedAt);
               recordSyncedSnapshot(mergedSnapshot, currentSnapshot);
               setLastSyncedAt(savedAt);
@@ -510,7 +583,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         } else if (!remote || isLocallyDirty) {
           setSyncStatus("syncing");
-          const savedAt = await saveRemoteSnapshot(current, remote?.updatedAt ?? null);
+          const savedAt = await saveRemoteSnapshot(activeAuthUserId, current, remote?.updatedAt ?? null);
+          if (cancelled) return;
           lastRemoteUpdatedAt.current = Date.parse(savedAt);
           recordSyncedSnapshot(currentSnapshot, currentSnapshot);
           setLastSyncedAt(savedAt);
@@ -525,22 +599,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (error instanceof SnapshotConflictError) {
           setSyncError(null);
           setSyncStatus("syncing");
-          syncRequested.current = true;
+          syncRequested = true;
         } else {
           console.error("Ошибка синхронизации с Supabase.", error);
           setSyncError(error instanceof Error ? error.message : "Не удалось связаться с Supabase.");
           setSyncStatus("error");
         }
       } finally {
-        syncInProgress.current = false;
-        if (!cancelled && syncRequested.current) {
-          syncRequested.current = false;
+        syncInProgress = false;
+        if (!cancelled && syncRequested) {
+          syncRequested = false;
           window.setTimeout(() => void synchronize(), 0);
         }
       }
     };
 
     syncNow.current = synchronize;
+    setSyncStatus("connecting");
     void synchronize();
     const interval = window.setInterval(() => void synchronize(), 3000);
     const onVisibilityChange = () => {
@@ -555,29 +630,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       syncNow.current = null;
+      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
       window.clearInterval(interval);
       window.removeEventListener("online", synchronize);
       window.removeEventListener("focus", synchronize);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [activeAuthUserId, authReady]);
 
   useEffect(() => {
+    if (!authReady) return;
     const snapshot = JSON.stringify(state);
     try {
-      localStorage.setItem(KEY, snapshot);
+      localStorage.setItem(activeStorageKey.current, snapshot);
     } catch (error) {
       console.error("Не удалось сохранить данные приложения.", error);
       window.dispatchEvent(new CustomEvent("moe-cafe-storage-error"));
     }
 
-    if (!getRemoteSyncEnabled() || !syncInitialized.current) return;
+    if (!activeAuthUserId || !getRemoteSyncEnabled() || !syncInitialized.current) return;
     if (snapshot === lastSyncedState.current) return;
 
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => void syncNow.current?.(), 500);
-  }, [state]);
+  }, [state, activeAuthUserId, authReady]);
+
+  const signIn = async (email: string, password: string) => {
+    const client = getSupabaseClient();
+    if (!client) throw new Error("Авторизация не настроена: отсутствуют параметры Supabase.");
+    setAuthBusy(true);
+    try {
+      const { error } = await client.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signUp = async (email: string, password: string) => {
+    const client = getSupabaseClient();
+    if (!client) throw new Error("Авторизация не настроена: отсутствуют параметры Supabase.");
+    setAuthBusy(true);
+    try {
+      const { data, error } = await client.auth.signUp({ email, password });
+      if (error) throw error;
+      return data.session === null;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    const client = getSupabaseClient();
+    if (!client) throw new Error("Авторизация не настроена: отсутствуют параметры Supabase.");
+    setAuthBusy(true);
+    try {
+      const { error } = await client.auth.signOut();
+      if (error) throw error;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   const saveProduct = (p: Product) => {
     setState((s) => {
@@ -1086,6 +1200,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     syncStatus,
     lastSyncedAt,
     syncError,
+    authUser: authSession?.user ?? null,
+    authReady,
+    authBusy,
+    authAvailable: getRemoteSyncEnabled(),
+    signIn,
+    signUp,
+    signOut,
     retrySync,
     saveProduct,
     deleteProduct,
@@ -1119,7 +1240,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     usageInEvents,
   };
 
-  return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
+  const accountDataReady = authReady && (
+    !activeAuthUserId ||
+    hasAccountLocalSnapshot.current ||
+    syncInitialized.current ||
+    syncError !== null
+  );
+
+  return (
+    <Ctx.Provider value={api}>
+      {accountDataReady
+        ? children
+        : <div className="grid min-h-dvh place-items-center bg-pine-950 px-5 text-center text-[13px] text-sage">Проверяем аккаунт и загружаем данные…</div>}
+    </Ctx.Provider>
+  );
 }
 
 export function useStore(): StoreApi {
