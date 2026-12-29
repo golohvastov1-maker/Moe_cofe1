@@ -766,7 +766,7 @@ function ShoppingTab({ ev }: { ev: EventPlan }) {
                               value={ev.purchasePlaces?.[r.product.id] ?? ""}
                               onChange={(event) => setPurchasePlace([ev.id], r.product.id, event.target.value)}
                               placeholder="Где купить?"
-                              className={inputCls + " w-full min-w-0 flex-1 py-1.5 text-[11px] sm:w-48 sm:flex-none sm:text-[12px]"}
+                              className={inputCls + " min-w-0 basis-full w-4/5 max-w-[320px] flex-none py-1.5 text-[11px] sm:basis-auto sm:w-48 sm:text-[12px]"}
                             />
                             <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
                               <ShoppingAmountInput label="Куплено" product={r.product} value={status.bought} max={Math.max(0, r.amount - status.inStock)} onChange={(amount) => setShoppingAmount([ev.id], r.product.id, "bought", amount)} />

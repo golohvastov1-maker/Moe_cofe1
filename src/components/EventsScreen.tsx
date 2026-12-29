@@ -354,7 +354,7 @@ function CombinedShoppingListView({ list, onClose }: { list: CombinedShoppingLis
                             value={item.purchasePlace ?? ""}
                             onChange={(event) => updatePlace(item.productId, event.target.value)}
                             placeholder="Где купить?"
-                            className={inputCls + " w-full min-w-0 flex-1 py-1.5 text-[11px] sm:w-48 sm:flex-none sm:text-[12px]"}
+                            className={inputCls + " min-w-0 basis-full w-4/5 max-w-[320px] flex-none py-1.5 text-[11px] sm:basis-auto sm:w-48 sm:text-[12px]"}
                           />
                           <div className="grid w-full grid-cols-2 gap-2">
                             <ShoppingAmountInput label="Куплено" product={product} value={statusAmount(item, "bought")} max={Math.max(0, item.amount - statusAmount(item, "inStock"))} onChange={(amount) => setCombinedShoppingAmount(currentList.id, item.productId, "bought", amount)} />
